@@ -23,6 +23,8 @@ const TAU := PI * 2.0
 var player: Dictionary
 var enemies: Array[Dictionary] = []
 var crystals: Array[Dictionary] = []
+var level_walls: Array[Rect2] = []
+var alarm_nodes: Array[Dictionary] = []
 var bullets: Array[Dictionary] = []
 var pulses: Array[Dictionary] = []
 var noises: Array[Dictionary] = []
@@ -39,6 +41,7 @@ var rewind_clock := 0.0
 var footsteps_clock := 0.0
 var elapsed := 0.0
 var alert_level := 0.0
+var noise_sequence := 0
 var run_echo_hits := 0
 var run_kills := 0
 var split_used := false
@@ -90,6 +93,7 @@ func _physics_process(raw_delta: float) -> void:
 	_tick_noises(delta)
 
 	if _update_rewind(delta):
+		_update_alarm_nodes(delta)
 		_update_enemies(delta)
 		_update_echo(delta)
 		_update_bullets(delta)
@@ -100,6 +104,7 @@ func _physics_process(raw_delta: float) -> void:
 
 	_update_player(delta)
 	_update_quantum()
+	_update_alarm_nodes(delta)
 	_update_enemies(delta)
 	_update_bullets(delta)
 	_update_echo(delta)
@@ -200,6 +205,35 @@ func _new_mission() -> void:
 	current_stage = int(GameState.current_stage)
 	current_loop = int(GameState.loop_count)
 	difficulty_scale = GameState.difficulty_multiplier(current_stage, current_loop)
+	level_walls.clear()
+	level_walls.append_array(WALLS)
+	if current_stage == 2:
+		level_walls.append_array([
+			Rect2(350, 90, 26, 160),
+			Rect2(350, 340, 26, 190),
+			Rect2(420, 420, 165, 24),
+			Rect2(700, 245, 125, 24),
+			Rect2(870, 360, 24, 115),
+		])
+	elif current_stage >= 3:
+		level_walls.append_array([
+			Rect2(330, 105, 26, 170),
+			Rect2(330, 395, 26, 210),
+			Rect2(450, 225, 175, 24),
+			Rect2(650, 485, 185, 24),
+			Rect2(865, 170, 24, 180),
+			Rect2(970, 400, 130, 24),
+		])
+	alarm_nodes.clear()
+	if current_stage >= 2:
+		alarm_nodes.append_array([
+			{"id": 0, "pos": Vector2(465, 350), "radius": 120.0, "cooldown": 1.2, "phase": 0.0, "disabled": false, "pulse": 0.0},
+			{"id": 1, "pos": Vector2(910, 325), "radius": 120.0, "cooldown": 3.5, "phase": 1.6, "disabled": false, "pulse": 0.0},
+		])
+	if current_stage >= 3:
+		alarm_nodes.append(
+			{"id": 2, "pos": Vector2(685, 545), "radius": 115.0, "cooldown": 5.0, "phase": 3.1, "disabled": false, "pulse": 0.0}
+		)
 	var max_health := 3 + int(GameState.upgrades.get("vitality", 0))
 	player = {
 		"pos": Vector2(95, 620),
@@ -253,6 +287,7 @@ func _new_mission() -> void:
 	footsteps_clock = 0.0
 	elapsed = 0.0
 	alert_level = 0.0
+	noise_sequence = 0
 	run_echo_hits = 0
 	run_kills = 0
 	split_used = false
@@ -275,6 +310,13 @@ func _make_enemy(enemy_id: int, position: Vector2, patrol: Array) -> Dictionary:
 		"target": position,
 		"timer": 0.0,
 		"stun": 0.0,
+		"suspicion": 0.0,
+		"heard_noise_id": -1,
+		"search_origin": position,
+		"search_index": -1,
+		"attack_timer": 0.0,
+		"attack_target": position,
+		"attack_cooldown": 0.0,
 		"hp": 2,
 		"reveal": 0.0,
 		"flash": 0.0,
@@ -358,23 +400,60 @@ func _start_sonar() -> void:
 	if sonar_cooldown > 0.0 or not active or paused:
 		return
 	sonar_cooldown = maxf(1.2, 2.4 - float(GameState.upgrades.get("sonar", 0)) * 0.3)
+	var pulse_origin: Vector2 = player["pos"]
+	var nearby_alarm := _nearest_alarm_node(135.0)
+	if not nearby_alarm.is_empty():
+		nearby_alarm["disabled"] = true
+		nearby_alarm["pulse"] = 1.0
+		pulse_origin = nearby_alarm["pos"]
+		_add_noise(pulse_origin, 780.0 * difficulty_scale, "alarm", 2.8)
+		_set_message("共振节点已过载：警报声源留在原地，猎手会搜查那里。")
+	else:
+		_add_noise(pulse_origin, 470.0 * difficulty_scale, "sonar", 1.4)
+		_set_message("声波已发射：近距离震退敌人，回响会引来猎手。")
 	pulses.append({
-		"pos": player["pos"],
+		"pos": pulse_origin,
 		"radius": 0.0,
 		"previous_radius": 0.0,
 		"max_radius": 455.0,
 		"life": 0.68,
 		"hit": {},
 	})
-	_add_noise(player["pos"], 470.0 * difficulty_scale, "sonar", 1.4)
 	for enemy in enemies:
-		if enemy["hp"] > 0 and player["pos"].distance_to(enemy["pos"]) <= 145.0:
-			if _line_of_sight(player["pos"], enemy["pos"]):
+		if enemy["hp"] > 0 and pulse_origin.distance_to(enemy["pos"]) <= 145.0:
+			if _line_of_sight(pulse_origin, enemy["pos"]):
 				_damage_enemy(enemy, 1, "sonar")
 				enemy["stun"] = maxf(enemy["stun"], 0.9)
-	_set_message("声波已发射：近距离震退敌人，回响会引来猎手。")
 	AudioManager.play("sonar")
 	queue_redraw()
+
+
+func _nearest_alarm_node(max_distance: float) -> Dictionary:
+	var nearest: Dictionary = {}
+	var nearest_distance := max_distance
+	for node in alarm_nodes:
+		if node["disabled"]:
+			continue
+		var distance: float = player["pos"].distance_to(node["pos"])
+		if distance < nearest_distance:
+			nearest = node
+			nearest_distance = distance
+	return nearest
+
+
+func _update_alarm_nodes(delta: float) -> void:
+	for node in alarm_nodes:
+		node["phase"] += delta
+		node["pulse"] = maxf(0.0, node["pulse"] - delta)
+		node["cooldown"] = maxf(0.0, node["cooldown"] - delta)
+		if node["disabled"] or node["cooldown"] > 0.0:
+			continue
+		if player["pos"].distance_to(node["pos"]) <= node["radius"] and _line_of_sight(node["pos"], player["pos"]):
+			node["cooldown"] = 8.0
+			node["pulse"] = 1.0
+			alert_level = minf(1.0, alert_level + 0.32)
+			_add_noise(node["pos"], 760.0 * difficulty_scale, "alarm", 2.8)
+			_set_message("共振警报已触发：猎手正赶往警报节点搜寻。")
 
 
 func _update_rewind(delta: float) -> bool:
@@ -483,11 +562,16 @@ func _update_enemies(delta: float) -> void:
 		enemy["flash"] = maxf(0.0, enemy["flash"] - delta)
 		enemy["reveal"] = maxf(0.0, enemy["reveal"] - delta)
 		enemy["stun"] = maxf(0.0, enemy["stun"] - delta)
+		enemy["attack_cooldown"] = maxf(0.0, enemy["attack_cooldown"] - delta)
 		if enemy["stun"] > 0.0:
 			continue
+		if enemy["state"] == "windup":
+			_update_enemy_attack(enemy, delta)
+			continue
 
-		var vision_range := 315.0 * difficulty_scale
-		var view_angle := minf(1.22, 0.86 * difficulty_scale)
+		var alert_boost := 1.0 + alert_level * 0.12
+		var vision_range := 315.0 * difficulty_scale * alert_boost
+		var view_angle := minf(1.22, 0.86 * difficulty_scale * alert_boost)
 		var player_visible := _can_see(enemy, player["pos"], vision_range, view_angle)
 		var anchor_visible := quantum_active and _can_see(enemy, quantum_anchor, vision_range, view_angle)
 		if quantum_active and (player_visible or anchor_visible):
@@ -499,45 +583,65 @@ func _update_enemies(delta: float) -> void:
 			_set_message("被观察到了：量子态坍缩！")
 
 		if player_visible:
-			enemy["state"] = "hunt"
-			enemy["target"] = player["pos"]
-			enemy["timer"] = 2.2
-			alert_level = minf(1.0, alert_level + delta * 0.65)
-		elif enemy["state"] != "hunt":
+			enemy["suspicion"] = minf(1.0, enemy["suspicion"] + delta * 1.8 * difficulty_scale)
+			if enemy["suspicion"] >= 0.72:
+				enemy["state"] = "hunt"
+				enemy["target"] = player["pos"]
+				enemy["timer"] = 2.2
+				alert_level = minf(1.0, alert_level + delta * 0.65)
+			elif enemy["state"] not in ["hunt", "investigate"]:
+				enemy["state"] = "investigate"
+				enemy["target"] = player["pos"]
+				enemy["timer"] = 0.8
+		else:
+			enemy["suspicion"] = maxf(0.0, enemy["suspicion"] - delta * 0.55)
+
+		if enemy["state"] != "hunt":
 			var sound := _nearest_sound(enemy["pos"])
-			if not sound.is_empty():
+			if not sound.is_empty() and sound["id"] != enemy["heard_noise_id"]:
+				enemy["heard_noise_id"] = sound["id"]
 				enemy["state"] = "investigate"
 				enemy["target"] = sound["pos"]
-				enemy["timer"] = maxf(enemy["timer"], 2.3 if sound["kind"] == "sonar" else 1.5)
+				enemy["search_origin"] = sound["pos"]
+				enemy["search_index"] = -1
+				enemy["timer"] = 3.2 if sound["kind"] in ["sonar", "alarm"] else 1.8
 
-		_update_enemy_state(enemy, delta, player_visible)
+		_update_enemy_state(enemy, delta, player_visible and enemy["suspicion"] >= 0.72)
 
 	alert_level = maxf(0.0, alert_level - delta * (0.025 if _any_hunter() else 0.09))
 
 
 func _update_enemy_state(enemy: Dictionary, delta: float, player_visible: bool) -> void:
-	var target: Vector2
-	var speed := 49.0 * difficulty_scale
+	var target: Vector2 = enemy["target"]
+	var speed := 49.0 * difficulty_scale * (1.0 + alert_level * 0.12)
 	match enemy["state"]:
 		"hunt":
 			enemy["timer"] -= delta
 			if not player_visible and enemy["timer"] <= 0.0:
 				enemy["state"] = "search"
-				enemy["timer"] = 1.5
+				enemy["search_origin"] = enemy["target"]
+				enemy["search_index"] = -1
+				_advance_search_target(enemy)
 			target = enemy["target"]
-			speed = 103.0 * difficulty_scale
+			speed = 103.0 * difficulty_scale * (1.0 + alert_level * 0.16)
 		"investigate":
 			enemy["timer"] -= delta
 			target = enemy["target"]
 			speed = 69.0 * difficulty_scale
-			if enemy["timer"] <= 0.0 or enemy["pos"].distance_to(target) < 20.0:
+			if enemy["pos"].distance_to(target) < 20.0:
+				enemy["state"] = "search"
+				enemy["search_index"] = -1
+				_advance_search_target(enemy)
+				target = enemy["target"]
+			elif enemy["timer"] <= 0.0:
 				enemy["state"] = "patrol"
 		"search":
 			enemy["timer"] -= delta
 			target = enemy["target"]
-			speed = 54.0 * difficulty_scale
-			if enemy["timer"] <= 0.0:
-				enemy["state"] = "patrol"
+			speed = 53.0 * difficulty_scale
+			if enemy["timer"] <= 0.0 or enemy["pos"].distance_to(target) < 15.0:
+				_advance_search_target(enemy)
+				target = enemy["target"]
 		_:
 			var patrol: Array = enemy["patrol"]
 			target = patrol[enemy["patrol_index"]]
@@ -551,19 +655,51 @@ func _update_enemy_state(enemy: Dictionary, delta: float, player_visible: bool) 
 		enemy["angle"] = enemy["pos"].angle_to_point(target)
 		_move_actor(enemy, Vector2.RIGHT.rotated(enemy["angle"]) * speed * delta)
 
-	if enemy["state"] == "hunt" and enemy["pos"].distance_to(player["pos"]) < 23.0 and player["invulnerable"] <= 0.0:
-		player["hp"] -= 1
-		player["invulnerable"] = 1.15
-		player["stun"] = 0.18
-		shake_time = 0.24
-		shake_strength = 5.0
-		var knockback:Vector2 = enemy["pos"].direction_to(player["pos"]) * 35.0
-		_move_actor(player, knockback)
-		AudioManager.play("hit")
-		if player["hp"] <= 0:
-			_finish_run(false)
-		else:
-			_set_message("信号受损！保持移动。")
+	if enemy["state"] == "hunt" and enemy["attack_cooldown"] <= 0.0 and enemy["pos"].distance_to(player["pos"]) < 78.0:
+		enemy["state"] = "windup"
+		enemy["attack_timer"] = 1.0
+		enemy["attack_target"] = player["pos"]
+		enemy["angle"] = enemy["pos"].angle_to_point(player["pos"])
+
+
+func _advance_search_target(enemy: Dictionary) -> void:
+	enemy["search_index"] += 1
+	if enemy["search_index"] >= 4:
+		enemy["state"] = "patrol"
+		return
+	var phase := float(enemy["id"]) * 1.73 + float(enemy["search_index"]) * TAU / 4.0
+	var radius := 30.0 + float((enemy["id"] + enemy["search_index"]) % 2) * 22.0
+	var candidate: Vector2 = enemy["search_origin"] + Vector2.RIGHT.rotated(phase) * radius
+	enemy["target"] = candidate if _can_occupy(candidate, enemy["radius"]) else enemy["search_origin"]
+	enemy["timer"] = 1.05
+
+
+func _update_enemy_attack(enemy: Dictionary, delta: float) -> void:
+	enemy["attack_timer"] -= delta
+	if enemy["attack_timer"] > 0.0:
+		return
+	var attack_target: Vector2 = enemy["attack_target"]
+	var hit:bool = player["pos"].distance_to(attack_target) <= 35.0 and enemy["pos"].distance_to(attack_target) <= 92.0
+	enemy["attack_cooldown"] = 1.65
+	enemy["search_origin"] = attack_target
+	enemy["search_index"] = -1
+	enemy["state"] = "search"
+	_advance_search_target(enemy)
+	if not hit or player["invulnerable"] > 0.0:
+		_set_message("蓄力攻击落空，趁机拉开距离。")
+		return
+	player["hp"] -= 1
+	player["invulnerable"] = 1.15
+	player["stun"] = 0.18
+	shake_time = 0.24
+	shake_strength = 5.0
+	var knockback: Vector2 = enemy["pos"].direction_to(player["pos"]) * 35.0
+	_move_actor(player, knockback)
+	AudioManager.play("hit")
+	if player["hp"] <= 0:
+		_finish_run(false)
+	else:
+		_set_message("信号受损！红色预警后及时闪避。")
 
 
 func _nearest_sound(position: Vector2) -> Dictionary:
@@ -572,7 +708,7 @@ func _nearest_sound(position: Vector2) -> Dictionary:
 	for sound in noises:
 		var distance := position.distance_to(sound["pos"])
 		if sound["life"] > 0.0 and distance < sound["radius"] and distance < nearest_distance:
-			if _line_of_sight(position, sound["pos"]):
+			if _line_of_sight(position, sound["pos"]) or distance < sound["radius"] * 0.55:
 				nearest = sound
 				nearest_distance = distance
 	return nearest
@@ -585,8 +721,10 @@ func _tick_noises(delta: float) -> void:
 			noises.remove_at(index)
 
 
-func _add_noise(position: Vector2, radius: float, kind: String, lifetime: float) -> void:
-	noises.append({"pos": position, "radius": radius, "kind": kind, "life": lifetime})
+func _add_noise(position: Vector2, radius: float, kind: String, lifetime: float) -> int:
+	noise_sequence += 1
+	noises.append({"id": noise_sequence, "pos": position, "radius": radius, "kind": kind, "life": lifetime})
+	return noise_sequence
 
 
 func _update_pulses(delta: float) -> void:
