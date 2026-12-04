@@ -6,12 +6,21 @@ const DEFAULT_SETTINGS := {
 	"screen_shake": true,
 	"gamepad_sensitivity": 1.0,
 }
+const MAX_STAGE := 3
+const UPGRADE_LIMITS := {"vitality": 2, "temporal": 2, "sonar": 2}
+const UPGRADE_BASE_COSTS := {"vitality": 3, "temporal": 4, "sonar": 3}
 
 var settings: Dictionary = DEFAULT_SETTINGS.duplicate(true)
 var total_runs := 0
 var completed_runs := 0
 var best_time_seconds := 0.0
+var current_stage := 1
+var unlocked_stage := 1
+var loop_count := 0
+var total_score := 0
+var resonance_tokens := 0
 var achievements: Dictionary = {}
+var upgrades: Dictionary = {"vitality": 0, "temporal": 0, "sonar": 0}
 
 
 func _ready() -> void:
@@ -32,7 +41,15 @@ func load_progress() -> void:
 	total_runs = int(config.get_value("progress", "total_runs", 0))
 	completed_runs = int(config.get_value("progress", "completed_runs", 0))
 	best_time_seconds = float(config.get_value("progress", "best_time_seconds", 0.0))
+	current_stage = clampi(int(config.get_value("progress", "current_stage", 1)), 1, MAX_STAGE)
+	unlocked_stage = clampi(int(config.get_value("progress", "unlocked_stage", 1)), 1, MAX_STAGE)
+	loop_count = maxi(0, int(config.get_value("progress", "loop_count", 0)))
+	total_score = maxi(0, int(config.get_value("progress", "total_score", 0)))
+	resonance_tokens = maxi(0, int(config.get_value("progress", "resonance_tokens", 0)))
 	achievements = config.get_value("achievements", "unlocked", {})
+	var stored_upgrades: Dictionary = config.get_value("progress", "upgrades", {})
+	for key in upgrades:
+		upgrades[key] = clampi(int(stored_upgrades.get(key, 0)), 0, UPGRADE_LIMITS[key])
 
 
 func save_progress() -> Error:
@@ -42,6 +59,12 @@ func save_progress() -> Error:
 	config.set_value("progress", "total_runs", total_runs)
 	config.set_value("progress", "completed_runs", completed_runs)
 	config.set_value("progress", "best_time_seconds", best_time_seconds)
+	config.set_value("progress", "current_stage", current_stage)
+	config.set_value("progress", "unlocked_stage", unlocked_stage)
+	config.set_value("progress", "loop_count", loop_count)
+	config.set_value("progress", "total_score", total_score)
+	config.set_value("progress", "resonance_tokens", resonance_tokens)
+	config.set_value("progress", "upgrades", upgrades)
 	config.set_value("achievements", "unlocked", achievements)
 	var error := config.save(SAVE_PATH)
 	if error != OK:
@@ -49,18 +72,106 @@ func save_progress() -> Error:
 	return error
 
 
-func record_run(victory: bool, run_time: float, echo_hits: int, split_used: bool) -> void:
+func record_stage(
+	stage: int,
+	loop: int,
+	run_time: float,
+	health_left: int,
+	max_health: int,
+	kills: int,
+	shards: int,
+	echo_hits: int,
+	alert: float,
+	split_used := false
+) -> Dictionary:
 	total_runs += 1
-	if victory:
-		completed_runs += 1
-		if best_time_seconds <= 0.0 or run_time < best_time_seconds:
-			best_time_seconds = run_time
-		unlock_achievement("first_escape")
+	completed_runs += 1
+	if best_time_seconds <= 0.0 or run_time < best_time_seconds:
+		best_time_seconds = run_time
+	var base_score := shards * 350 + kills * 220 + echo_hits * 90
+	base_score += maxi(0, 850 - int(run_time * 4.0))
+	base_score += int(500.0 * float(health_left) / float(maxi(1, max_health)))
+	if health_left == max_health:
+		base_score += 250
+	if alert < 0.2:
+		base_score += 350
+	var score := int(base_score * (1.0 + loop * 0.3 + (stage - 1) * 0.12))
+	var rank := "S" if score >= 3300 else "A" if score >= 2400 else "B" if score >= 1600 else "C"
+	var reward := 2 + int(score / 1500) + (2 if rank == "S" else 1 if rank == "A" else 0) + loop
+	total_score += score
+	resonance_tokens += reward
+	current_stage = stage
+	loop_count = loop
+	if stage < MAX_STAGE:
+		unlocked_stage = maxi(unlocked_stage, stage + 1)
+		current_stage = stage + 1
+	else:
+		current_stage = 1
+		loop_count = loop + 1
+	unlock_achievement("first_escape")
 	if echo_hits > 0:
 		unlock_achievement("echo_strike")
 	if split_used:
 		unlock_achievement("observer_effect")
+	if rank == "S":
+		unlock_achievement("perfect_signal")
 	save_progress()
+	return {
+		"score": score,
+		"rank": rank,
+		"reward": reward,
+		"next_stage": current_stage,
+		"next_loop": loop_count,
+	}
+
+
+func record_run(victory: bool, elapsed: float, run_echo_hits: int) -> Dictionary:
+	if not victory:
+		return record_failure(0, 0, run_echo_hits)
+	var max_health := 3 + int(upgrades.get("vitality", 0))
+	return record_stage(
+		current_stage,
+		loop_count,
+		elapsed,
+		max_health,
+		max_health,
+		0,
+		3,
+		run_echo_hits,
+		0.0
+	)
+
+
+func record_failure(kills: int, shards: int, echo_hits: int) -> Dictionary:
+	total_runs += 1
+	var score := kills * 120 + echo_hits * 60 + shards * 180
+	var reward := int(shards / 2)
+	total_score += score
+	resonance_tokens += reward
+	save_progress()
+	return {"score": score, "reward": reward}
+
+
+func upgrade_cost(upgrade_id: String) -> int:
+	if not UPGRADE_BASE_COSTS.has(upgrade_id):
+		return -1
+	var level := int(upgrades.get(upgrade_id, 0))
+	if level >= UPGRADE_LIMITS[upgrade_id]:
+		return -1
+	return int(UPGRADE_BASE_COSTS[upgrade_id]) + level * 2
+
+
+func purchase_upgrade(upgrade_id: String) -> bool:
+	var cost := upgrade_cost(upgrade_id)
+	if cost < 0 or resonance_tokens < cost:
+		return false
+	resonance_tokens -= cost
+	upgrades[upgrade_id] = int(upgrades.get(upgrade_id, 0)) + 1
+	return save_progress() == OK
+
+
+func difficulty_multiplier(stage: int, loop: int) -> float:
+	return 1.0 + 0.2 * (stage - 1) + 0.5 * loop
 
 
 func unlock_achievement(achievement_id: String) -> void:

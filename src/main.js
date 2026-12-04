@@ -530,12 +530,6 @@ window.addEventListener('keydown', (event) => {
   }
 });
 
-function setQuantumMessage() {
-  game.message = '量子叠加已建立：分身会随准星移动。';
-  game.messageTime = 2.1;
-  tone(470, .18, 'sine', .03, 740);
-}
-
 window.addEventListener('keyup', (event) => {
   keys.delete(event.key.toLowerCase());
   if (event.key.toLowerCase() === 'e') {

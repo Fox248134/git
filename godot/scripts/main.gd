@@ -40,7 +40,13 @@ var footsteps_clock := 0.0
 var elapsed := 0.0
 var alert_level := 0.0
 var run_echo_hits := 0
+var run_kills := 0
 var split_used := false
+var current_stage := 1
+var current_loop := 0
+var difficulty_scale := 1.0
+var stage_result: Dictionary = {}
+var shop_return_screen := "menu"
 var last_shot := false
 var active := false
 var paused := false
@@ -191,11 +197,16 @@ func _bind_pad_axis(action: String, axis: JoyAxis, value: float) -> void:
 
 
 func _new_mission() -> void:
+	current_stage = int(GameState.current_stage)
+	current_loop = int(GameState.loop_count)
+	difficulty_scale = GameState.difficulty_multiplier(current_stage, current_loop)
+	var max_health := 3 + int(GameState.upgrades.get("vitality", 0))
 	player = {
 		"pos": Vector2(95, 620),
 		"radius": 13.0,
 		"angle": -PI / 4.0,
-		"hp": 3,
+		"hp": max_health,
+		"max_hp": max_health,
 		"stun": 0.0,
 		"invulnerable": 0.0,
 		"shoot_cooldown": 0.0,
@@ -207,8 +218,25 @@ func _new_mission() -> void:
 		_make_enemy(2, Vector2(945, 305), [Vector2(945, 305), Vector2(1080, 285), Vector2(1085, 395)]),
 		_make_enemy(3, Vector2(465, 485), [Vector2(465, 485), Vector2(530, 530)]),
 	])
+	if current_stage >= 2:
+		enemies.append_array([
+			_make_enemy(4, Vector2(360, 515), [Vector2(360, 515), Vector2(390, 555)]),
+			_make_enemy(5, Vector2(855, 355), [Vector2(855, 355), Vector2(915, 360)]),
+		])
+	if current_stage >= 3:
+		enemies.append_array([
+			_make_enemy(6, Vector2(675, 130), [Vector2(675, 130), Vector2(730, 145)]),
+			_make_enemy(7, Vector2(1065, 460), [Vector2(1065, 460), Vector2(1090, 480)]),
+		])
 	crystals.clear()
-	for position in CRYSTAL_STARTS:
+	var crystal_positions: Array = CRYSTAL_STARTS.duplicate()
+	if current_stage == 2:
+		crystal_positions[0] = Vector2(180, 170)
+		crystal_positions[1] = Vector2(505, 555)
+	elif current_stage >= 3:
+		crystal_positions[0] = Vector2(165, 135)
+		crystal_positions[1] = Vector2(485, 535)
+	for position in crystal_positions:
 		crystals.append({"pos": position, "collected": false})
 	bullets.clear()
 	pulses.clear()
@@ -226,7 +254,9 @@ func _new_mission() -> void:
 	elapsed = 0.0
 	alert_level = 0.0
 	run_echo_hits = 0
+	run_kills = 0
 	split_used = false
+	stage_result.clear()
 	ending = ""
 	message = "回收 3 枚回响碎片，找到出口。"
 	message_time = 4.0
@@ -260,7 +290,7 @@ func _update_player(delta: float) -> void:
 		if movement.length_squared() > 0.001:
 			footsteps_clock -= delta
 			if footsteps_clock <= 0.0:
-				_add_noise(player["pos"], 126.0, "step", 0.7)
+				_add_noise(player["pos"], 126.0 * difficulty_scale, "step", 0.7)
 				footsteps_clock = 0.48
 		else:
 			footsteps_clock = 0.0
@@ -297,7 +327,7 @@ func _fire_player(aim: Vector2) -> void:
 		"velocity": direction * 650.0,
 		"life": 0.68,
 	})
-	_add_noise(player["pos"], 355.0, "shot", 0.7)
+	_add_noise(player["pos"], 355.0 * difficulty_scale, "shot", 0.7)
 	AudioManager.play("shot")
 
 
@@ -327,7 +357,7 @@ func _toggle_quantum() -> void:
 func _start_sonar() -> void:
 	if sonar_cooldown > 0.0 or not active or paused:
 		return
-	sonar_cooldown = 2.4
+	sonar_cooldown = maxf(1.2, 2.4 - float(GameState.upgrades.get("sonar", 0)) * 0.3)
 	pulses.append({
 		"pos": player["pos"],
 		"radius": 0.0,
@@ -336,7 +366,7 @@ func _start_sonar() -> void:
 		"life": 0.68,
 		"hit": {},
 	})
-	_add_noise(player["pos"], 470.0, "sonar", 1.4)
+	_add_noise(player["pos"], 470.0 * difficulty_scale, "sonar", 1.4)
 	for enemy in enemies:
 		if enemy["hp"] > 0 and player["pos"].distance_to(enemy["pos"]) <= 145.0:
 			if _line_of_sight(player["pos"], enemy["pos"]):
@@ -384,7 +414,8 @@ func _record_history(delta: float) -> void:
 	while history_clock >= HISTORY_STEP:
 		history_clock -= HISTORY_STEP
 		history.append(_snapshot())
-		if history.size() > 151:
+		var history_limit := 151 + int(GameState.upgrades.get("temporal", 0)) * 30
+		if history.size() > history_limit:
 			history.pop_front()
 
 
@@ -455,8 +486,10 @@ func _update_enemies(delta: float) -> void:
 		if enemy["stun"] > 0.0:
 			continue
 
-		var player_visible := _can_see(enemy, player["pos"], 325.0)
-		var anchor_visible := quantum_active and _can_see(enemy, quantum_anchor, 325.0)
+		var vision_range := 315.0 * difficulty_scale
+		var view_angle := minf(1.22, 0.86 * difficulty_scale)
+		var player_visible := _can_see(enemy, player["pos"], vision_range, view_angle)
+		var anchor_visible := quantum_active and _can_see(enemy, quantum_anchor, vision_range, view_angle)
 		if quantum_active and (player_visible or anchor_visible):
 			quantum_active = false
 			quantum_cooldown = 1.6
@@ -484,7 +517,7 @@ func _update_enemies(delta: float) -> void:
 
 func _update_enemy_state(enemy: Dictionary, delta: float, player_visible: bool) -> void:
 	var target: Vector2
-	var speed := 49.0
+	var speed := 49.0 * difficulty_scale
 	match enemy["state"]:
 		"hunt":
 			enemy["timer"] -= delta
@@ -492,17 +525,17 @@ func _update_enemy_state(enemy: Dictionary, delta: float, player_visible: bool) 
 				enemy["state"] = "search"
 				enemy["timer"] = 1.5
 			target = enemy["target"]
-			speed = 103.0
+			speed = 103.0 * difficulty_scale
 		"investigate":
 			enemy["timer"] -= delta
 			target = enemy["target"]
-			speed = 69.0
+			speed = 69.0 * difficulty_scale
 			if enemy["timer"] <= 0.0 or enemy["pos"].distance_to(target) < 20.0:
 				enemy["state"] = "patrol"
 		"search":
 			enemy["timer"] -= delta
 			target = enemy["target"]
-			speed = 54.0
+			speed = 54.0 * difficulty_scale
 			if enemy["timer"] <= 0.0:
 				enemy["state"] = "patrol"
 		_:
@@ -569,7 +602,8 @@ func _update_pulses(delta: float) -> void:
 			var distance: float = pulse["pos"].distance_to(enemy["pos"])
 			if distance <= pulse["radius"] and distance >= pulse["previous_radius"] - 16.0:
 				hit[enemy["id"]] = true
-				enemy["reveal"] = maxf(enemy["reveal"], 1.8)
+				var reveal_time := maxf(0.5, 1.1 - 0.1 * (current_stage - 1) - 0.07 * current_loop)
+				enemy["reveal"] = maxf(enemy["reveal"], reveal_time)
 		if pulse["life"] <= 0.0:
 			pulses.remove_at(pulse_index)
 
@@ -581,6 +615,7 @@ func _damage_enemy(enemy: Dictionary, amount: int, source: String) -> void:
 	enemy["flash"] = 0.16
 	if enemy["hp"] <= 0:
 		enemy["state"] = "down"
+		run_kills += 1
 		if source == "echo":
 			_set_message("回响击中了目标。")
 	else:
@@ -604,7 +639,21 @@ func _finish_run(victory: bool) -> void:
 		return
 	active = false
 	ending = "win" if victory else "lose"
-	GameState.record_run(victory, elapsed, run_echo_hits, split_used)
+	if victory:
+		stage_result = GameState.record_stage(
+			current_stage,
+			current_loop,
+			elapsed,
+			player["hp"],
+			player["max_hp"],
+			run_kills,
+			_collected_count(),
+			run_echo_hits,
+			alert_level,
+			split_used
+		)
+	else:
+		stage_result = GameState.record_failure(run_kills, _collected_count(), run_echo_hits)
 	AudioManager.play("win" if victory else "lose")
 	_show_ending()
 
@@ -651,14 +700,14 @@ func _line_of_sight(start: Vector2, finish: Vector2) -> bool:
 	return true
 
 
-func _can_see(enemy: Dictionary, target: Vector2, distance_limit: float) -> bool:
+func _can_see(enemy: Dictionary, target: Vector2, distance_limit: float, view_angle := 0.86) -> bool:
 	var offset: Vector2 = target - enemy["pos"]
 	var distance := offset.length()
 	if distance > distance_limit or not _line_of_sight(enemy["pos"], target):
 		return false
 	if distance < 58.0:
 		return true
-	return absf(wrapf(offset.angle() - enemy["angle"], -PI, PI)) < 0.72
+	return absf(wrapf(offset.angle() - enemy["angle"], -PI, PI)) < view_angle / 2.0
 
 
 func _any_hunter() -> bool:
@@ -748,8 +797,17 @@ func _new_label(text: String, size: int, color: Color) -> Label:
 
 
 func _show_menu() -> void:
-	_show_panel("ECHOES OF THE VOID", "灯熄灭之后，声音替你看见。\\n回溯过去、制造声波，在被观测之前抵达出口。")
-	_add_panel_button("进入静默区", _start_mission)
+	shop_return_screen = "menu"
+	var loop_text := " · 虚空轮回 %d" % current_loop if current_loop > 0 else ""
+	_show_panel("ECHOES OF THE VOID", "第 %02d 区%s\\n总分 %d · 共鸣币 %d · 最佳 %.1f 秒" % [
+		current_stage,
+		loop_text,
+		GameState.total_score,
+		GameState.resonance_tokens,
+		GameState.best_time_seconds,
+	])
+	_add_panel_button("进入第 %02d 区" % current_stage, _start_mission)
+	_add_panel_button("共鸣工坊", _show_shop)
 	_add_panel_button("设置", _show_settings)
 	_add_panel_button("退出游戏", _quit_game)
 	_add_small_note("WASD / 左摇杆移动 · 鼠标 / 右摇杆瞄准 · 按住左键射击")
@@ -797,7 +855,6 @@ func _show_settings() -> void:
 		sensitivity_label.text = "手柄瞄准灵敏度  %.1fx" % value
 		GameState.save_progress()
 	)
-	_add_panel_button("返回", _return_from_settings)
 	panel.get_child(0).add_child(sensitivity_slider)
 	_add_panel_button("返回", _return_from_settings)
 
@@ -813,27 +870,83 @@ func _return_from_settings() -> void:
 
 
 func _show_ending() -> void:
+	shop_return_screen = "ending"
 	if ending == "win":
-		_show_panel("回声已归", "撤离成功。\\n本次用时 %.1f 秒 · 回响命中 %d 次\\n最佳时间：%.1f 秒" % [
-			elapsed,
-			run_echo_hits,
-			GameState.best_time_seconds,
-		])
-		_add_panel_button("再次进入", _start_mission)
+		var next_stage := int(stage_result.get("next_stage", GameState.current_stage))
+		var next_loop := int(stage_result.get("next_loop", GameState.loop_count))
+		var next_label := "开启虚空轮回 %d+" % next_loop if current_stage == GameState.MAX_STAGE else "进入第 %02d 区" % next_stage
+		_show_panel(
+			"区域 %02d 清除 · %s 级" % [current_stage, stage_result.get("rank", "C")],
+			"得分 %d · 获得 %d 枚共鸣币\\n总分 %d · 最佳时间 %.1f 秒\\n猎手击倒 %d · 回响命中 %d" % [
+				stage_result.get("score", 0),
+				stage_result.get("reward", 0),
+				GameState.total_score,
+				GameState.best_time_seconds,
+				run_kills,
+				run_echo_hits,
+			]
+		)
+		_add_panel_button(next_label, _start_mission)
+		_add_panel_button("共鸣工坊", _show_shop)
 		_add_panel_button("返回主菜单", _leave_to_menu)
 	else:
-		_show_panel("虚空吞没", "信号中断。\\n你可以利用 R 回溯并重写最近五秒。")
-		_add_panel_button("重新开始", _start_mission)
+		_show_panel("虚空吞没", "本次得分 %d · 获得 %d 枚共鸣币\\n当前区域：%02d · 虚空轮回：%d+" % [
+			stage_result.get("score", 0),
+			stage_result.get("reward", 0),
+			current_stage,
+			current_loop,
+		])
+		_add_panel_button("重新挑战第 %02d 区" % current_stage, _start_mission)
+		_add_panel_button("共鸣工坊", _show_shop)
 		_add_panel_button("返回主菜单", _leave_to_menu)
+
+
+func _show_shop() -> void:
+	_show_panel("共鸣工坊", "共鸣币：%d · 每项升级最多两级" % GameState.resonance_tokens)
+	var options := [
+		["vitality", "稳态外壳", "最大信号 +1", 2],
+		["temporal", "记忆扩容", "回溯时长 +1 秒", 2],
+		["sonar", "聚焦声纹", "声波冷却 -0.3 秒", 2],
+	]
+	for option in options:
+		var upgrade_id: String = option[0]
+		var level := int(GameState.upgrades.get(upgrade_id, 0))
+		var row_label := _new_label("%s  Lv.%d/%d  ·  %s" % [option[1], level, option[3], option[2]], 13, Color(0.87, 0.91, 0.97))
+		panel.get_child(0).add_child(row_label)
+		var cost := GameState.upgrade_cost(upgrade_id)
+		var button_text := "已满级" if cost < 0 else "购买升级 · %d 共鸣币" % cost
+		var button := Button.new()
+		button.text = button_text
+		button.custom_minimum_size = Vector2(0, 34)
+		button.disabled = cost < 0 or GameState.resonance_tokens < cost
+		button.pressed.connect(_buy_upgrade.bind(upgrade_id))
+		panel.get_child(0).add_child(button)
+	_add_panel_button("返回结算" if shop_return_screen == "ending" else "返回主菜单", _return_from_shop)
+
+
+func _buy_upgrade(upgrade_id: String) -> void:
+	if GameState.purchase_upgrade(upgrade_id):
+		_set_message("升级已解锁：%s" % upgrade_id)
+		AudioManager.play("collect")
+	else:
+		_set_message("共鸣币不足或该升级已满级。")
+	_show_shop()
+
+
+func _return_from_shop() -> void:
+	if shop_return_screen == "ending":
+		_show_ending()
+	else:
+		_show_menu()
 
 
 func _show_panel(title: String, description: String) -> void:
 	for child in overlay.get_children():
 		child.free()
 	panel = PanelContainer.new()
-	panel.custom_minimum_size = Vector2(460, 315)
+	panel.custom_minimum_size = Vector2(520, 390)
 	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	panel.position = Vector2(-230, -157)
+	panel.position = Vector2(-260, -195)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.055, 0.075, 0.105, 0.98)
 	style.border_color = Color(0.28, 0.42, 0.5, 0.85)
@@ -916,14 +1029,14 @@ func _quit_game() -> void:
 
 func _update_hud() -> void:
 	var health := ""
-	for index in range(3):
+	for index in range(player["max_hp"]):
 		health += "◆ " if index < player["hp"] else "◇ "
 	health_label.text = "SIGNAL  " + health
-	objective_label.text = "回响碎片  %d / %d" % [_collected_count(), crystals.size()]
+	objective_label.text = "第 %02d 区 · 回响  %d / %d" % [current_stage, _collected_count(), crystals.size()]
 	alert_label.text = "猎手已警觉" if alert_level > 0.28 else "未被发现"
 	alert_label.add_theme_color_override("font_color", RED if alert_level > 0.28 else CYAN)
 	status_label.text = message if message_time > 0.0 else ""
-	rewind_label.text = "%.1f 秒" % (rewind_frames.size() / 30.0) if not rewind_frames.is_empty() else "最多 5 秒"
+	rewind_label.text = "%.1f 秒" % (rewind_frames.size() / 30.0) if not rewind_frames.is_empty() else "最多 %d 秒" % (5 + int(GameState.upgrades.get("temporal", 0)))
 	sonar_label.text = "%.1f 秒" % sonar_cooldown if sonar_cooldown > 0.0 else "就绪"
 	quantum_label.text = "叠加中" if quantum_active else "%.1f 秒" % quantum_cooldown if quantum_cooldown > 0.0 else "就绪"
 	rewind_label.add_theme_color_override("font_color", PURPLE if not rewind_frames.is_empty() else Color(0.65, 0.71, 0.79))
@@ -1007,7 +1120,7 @@ func _draw_exit() -> void:
 
 
 func _draw_enemy(enemy: Dictionary) -> void:
-	if enemy["hp"] > 0 and enemy["reveal"] <= 0.0 and player["pos"].distance_to(enemy["pos"]) > 160.0:
+	if enemy["hp"] > 0 and enemy["reveal"] <= 0.0 and player["pos"].distance_to(enemy["pos"]) > 105.0:
 		return
 	var position: Vector2 = enemy["pos"]
 	if enemy["hp"] <= 0:
