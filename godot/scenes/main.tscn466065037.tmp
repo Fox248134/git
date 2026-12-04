@@ -1,0 +1,6 @@
+[gd_scene format=3 uid="uid://b1ll4tkc6y7rq"]
+
+[ext_resource type="Script" uid="uid://ds22l1amh5h7o" path="res://scripts/main.gd" id="1_main"]
+
+[node name="EchoesOfTheVoid" type="Node2D" unique_id=1506769508]
+script = ExtResource("1_main")

@@ -24,6 +24,7 @@ let audioContext = null;
 let lastAlertSound = 0;
 let wonOverlayShown = false;
 let quantumPressed = false;
+let sonarPressed = false;
 
 function getAudio() {
   if (muted) return null;
@@ -65,7 +66,7 @@ function inputFrame() {
     aimY: pointer.y,
     shoot: pointer.down,
     rewind: keys.has('r'),
-    sonar: keys.has('e'),
+    sonar: sonarPressed,
     toggleQuantum: quantumPressed,
   };
 }
@@ -211,6 +212,7 @@ function drawPulses() {
 }
 
 function drawEnemy(enemy) {
+  if (enemy.hp > 0 && enemy.revealed <= 0 && Math.hypot(enemy.x - game.player.x, enemy.y - game.player.y) > 160) return;
   if (enemy.hp <= 0) {
     ctx.save();
     ctx.translate(enemy.x, enemy.y);
@@ -465,6 +467,7 @@ function frame(time) {
   if (active && !paused) {
     updateGame(game, inputFrame(), dt);
     quantumPressed = false;
+    sonarPressed = false;
     if (game.pulseCount > (frame.lastPulseCount || 0)) {
       tone(630, .44, 'sine', .09, 82);
       tone(180, .25, 'triangle', .025, 360);
@@ -519,14 +522,7 @@ window.addEventListener('keydown', (event) => {
   }
   if (event.repeat && ['e', 'q'].includes(key)) return;
   keys.add(key);
-  if (key === 'e' && active && !paused) {
-    const before = game.pulseCount;
-    updateGame(game, { ...inputFrame(), sonar: true }, 0);
-    if (game.pulseCount > before) {
-      tone(630, .44, 'sine', .09, 82);
-      tone(180, .25, 'triangle', .025, 360);
-    }
-  }
+  if (key === 'e' && active && !paused) sonarPressed = true;
   if (key === 'q' && active && !paused) quantumPressed = true;
   if (key === 'm') {
     muted = !muted;

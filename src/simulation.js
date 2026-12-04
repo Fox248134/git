@@ -50,6 +50,7 @@ export function createGame() {
       stun: 0,
       hp: 2,
       flash: 0,
+      revealed: 0,
     })),
     bullets: [],
     pulses: [],
@@ -262,6 +263,7 @@ function updateEnemies(game, dt) {
     if (enemy.hp <= 0) continue;
     enemy.flash = Math.max(0, enemy.flash - dt);
     enemy.stun = Math.max(0, enemy.stun - dt);
+    enemy.revealed = Math.max(0, enemy.revealed - dt);
     if (enemy.stun > 0) continue;
 
     const playerVisible = canSee(enemy, game.player, 325);
@@ -382,6 +384,7 @@ function updateRewind(game, input, dt) {
   game.rewindClock = 0;
   if (game.rewindFrames.length > 3) {
     const frames = game.rewindFrames.reverse();
+    game.rewindFrames = [];
     game.echo = { frames, index: 0, clock: 0, x: frames[0].x, y: frames[0].y, angle: frames[0].angle };
     setMessage(game, `回响已生成：重演 ${(frames.length / 30).toFixed(1)} 秒。`);
   } else {
@@ -468,10 +471,12 @@ function updatePulses(game, dt) {
     pulse.radius = pulse.maxRadius * (1 - pulse.life / 0.68);
     for (const enemy of game.enemies) {
       if (enemy.hp <= 0 || pulse.hit.has(enemy.id)) continue;
-      if (Math.abs(distance(pulse, enemy) - pulse.radius) < 12) {
+      if (distance(pulse, enemy) <= pulse.radius && distance(pulse, enemy) >= pulse.previousRadius - 16) {
         pulse.hit.add(enemy.id);
+        enemy.revealed = Math.max(enemy.revealed, 1.8);
       }
     }
+    pulse.previousRadius = pulse.radius;
     if (pulse.life <= 0) game.pulses.splice(index, 1);
   }
 }
