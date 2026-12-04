@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#080b12">
+    <meta name="description" content="Echoes of the Void：在时间、声音与观测之间寻找出口。">
+    <title>虚空回响 · ECHOES OF THE VOID</title>
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <main class="app">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="虚空回响">
+          <span class="brand-mark" aria-hidden="true">◉</span>
+          <span class="brand-name">ECHOES <span>OF THE VOID</span></span>
+        </a>
+        <div class="mission-label"><span class="live-dot"></span> 单人行动 / 01 — 静默区</div>
+        <button id="audio-button" class="icon-button" type="button" aria-label="切换音效">音效 <span>开</span></button>
+      </header>
+
+      <section class="game-frame" aria-label="游戏区域">
+        <canvas id="game" width="1200" height="720" aria-label="虚空回响游戏画面"></canvas>
+        <div class="scanline" aria-hidden="true"></div>
+        <div class="hud hud-top">
+          <div class="hud-block">
+            <span class="eyebrow">信号完整度</span>
+            <div id="health" class="health-pips" aria-label="生命值"></div>
+          </div>
+          <div class="hud-block objective">
+            <span class="eyebrow">任务目标</span>
+            <strong id="objective">回收回响碎片 <span>0 / 3</span></strong>
+          </div>
+          <div class="hud-block hud-right">
+            <span class="eyebrow">警戒等级</span>
+            <strong id="alert" class="alert-state">未被发现</strong>
+          </div>
+        </div>
+        <div class="hud hud-bottom">
+          <span id="ability-rewind" class="ability"><kbd>R</kbd><span>时间回溯</span><i>就绪</i></span>
+          <span id="ability-sonar" class="ability"><kbd>E</kbd><span>声波脉冲</span><i>就绪</i></span>
+          <span id="ability-quantum" class="ability"><kbd>Q</kbd><span>量子分身</span><i>就绪</i></span>
+          <span id="status-message" class="status-message" aria-live="polite"></span>
+        </div>
+        <div id="overlay" class="overlay">
+          <div class="title-card">
+            <p class="eyebrow">一段关于观测与记忆的单人体验</p>
+            <h1>虚空<span>回响</span></h1>
+            <p class="subtitle">ECHOES OF THE VOID</p>
+            <div class="title-rule"></div>
+            <p class="story">灯熄灭之后，声音替你看见。<br>而每一个被看见的你，都不再是你。</p>
+            <button id="start-button" class="start-button" type="button">进入静默区 <span>→</span></button>
+            <p class="small-note">WASD 移动 · 鼠标瞄准 / 射击 · Esc 暂停</p>
+          </div>
+        </div>
+        <div id="pause-card" class="pause-card" hidden>
+          <p class="eyebrow">信号暂存</p>
+          <h2>时间静止</h2>
+          <p>按 <kbd>Esc</kbd> 继续行动</p>
+        </div>
+      </section>
+
+      <footer class="footer">
+        <div class="controls">
+          <span><kbd>W A S D</kbd> 移动</span>
+          <span><kbd>鼠标</kbd> 瞄准 / 开火</span>
+          <span><kbd>R</kbd> 倒带 5 秒并生成回响</span>
+          <span><kbd>E</kbd> 声波反击 / 引开敌人</span>
+          <span><kbd>Q</kbd> 量子分身</span>
+          <span><kbd>Esc</kbd> 暂停</span>
+        </div>
+        <p>收集全部碎片，抵达出口。你的回响会重复过去的移动与射击。</p>
+      </footer>
+    </main>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
