@@ -19,6 +19,9 @@ const CYAN := Color(0.49, 0.91, 0.88)
 const PURPLE := Color(0.66, 0.58, 1.0)
 const RED := Color(0.96, 0.43, 0.53)
 const TAU := PI * 2.0
+const EnemyLogic = preload("res://scripts/enemy.gd")
+const PlayerLogic = preload("res://scripts/player.gd")
+const UILogic = preload("res://scripts/ui.gd")
 
 var player: Dictionary
 var enemies: Array[Dictionary] = []
@@ -67,10 +70,18 @@ var status_label: Label
 var rewind_label: Label
 var sonar_label: Label
 var quantum_label: Label
-var _overlay_open := false
+var enemy_logic: RefCounted
+var player_logic: RefCounted
+var ui_logic: RefCounted
 
 
 func _ready() -> void:
+	enemy_logic = EnemyLogic.new()
+	enemy_logic.setup(self)
+	player_logic = PlayerLogic.new()
+	player_logic.setup(self)
+	ui_logic = UILogic.new()
+	ui_logic.setup(self)
 	_setup_input()
 	_new_mission()
 	_build_ui()
