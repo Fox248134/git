@@ -983,7 +983,6 @@ func _show_menu() -> void:
 		GameState.best_time_seconds,
 	])
 	panel.custom_minimum_size = Vector2(520, 470)
-	panel.position = Vector2(-260, -235)
 	var stage_names := ["第一关", "第二关", "第三关"]
 	for stage in range(1, GameState.MAX_STAGE + 1):
 		var unlocked := stage <= GameState.unlocked_stage
@@ -993,12 +992,11 @@ func _show_menu() -> void:
 		stage_button.disabled = not unlocked
 		stage_button.pressed.connect(_select_stage.bind(stage))
 		panel.get_child(0).add_child(stage_button)
+	_add_panel_button("进入选关", _open_stage_select)
 	_add_panel_button("共鸣工坊", _show_shop)
 	_add_panel_button("设置", _show_settings)
 	_add_panel_button("退出游戏", _quit_game)
 	_add_small_note("WASD / 左摇杆移动 · 鼠标 / 右摇杆瞄准 · 按住左键射击")
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	panel.position = Vector2(-panel.custom_minimum_size.x * 0.5, -panel.custom_minimum_size.y * 0.5)
 
 
 func _select_stage(stage: int) -> void:
@@ -1008,6 +1006,12 @@ func _select_stage(stage: int) -> void:
 	GameState.current_stage = stage
 	GameState.save_progress()
 	_start_mission()
+
+
+func _open_stage_select() -> void:
+	var error := get_tree().change_scene_to_file("res://scenes/stage_select.tscn")
+	if error != OK:
+		push_error("Could not open the stage selection screen (%s)." % error_string(error))
 
 
 func _show_pause() -> void:
@@ -1140,10 +1144,12 @@ func _return_from_shop() -> void:
 func _show_panel(title: String, description: String) -> void:
 	for child in overlay.get_children():
 		child.free()
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	overlay.add_child(center)
 	panel = PanelContainer.new()
 	panel.custom_minimum_size = Vector2(520, 390)
-	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	panel.position = Vector2(-260, -195)
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.055, 0.075, 0.105, 0.98)
 	style.border_color = Color(0.28, 0.42, 0.5, 0.85)
@@ -1154,7 +1160,7 @@ func _show_panel(title: String, description: String) -> void:
 	style.content_margin_top = 24
 	style.content_margin_bottom = 24
 	panel.add_theme_stylebox_override("panel", style)
-	overlay.add_child(panel)
+	center.add_child(panel)
 	var layout := VBoxContainer.new()
 	layout.add_theme_constant_override("separation", 10)
 	panel.add_child(layout)
