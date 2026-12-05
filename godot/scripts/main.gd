@@ -19,6 +19,8 @@ const CYAN := Color(0.49, 0.91, 0.88)
 const PURPLE := Color(0.66, 0.58, 1.0)
 const RED := Color(0.96, 0.43, 0.53)
 const TAU := PI * 2.0
+const EXPERIENCE_PER_KILL := 25
+const BASE_EXPERIENCE_TO_LEVEL := 100
 const MAX_SOUND_RESPONDERS := 2
 const ENEMY_ATTACK_WINDUP := 0.72
 const EnemyLogic = preload("res://scripts/enemy.gd")
@@ -49,6 +51,13 @@ var alert_level := 0.0
 var noise_sequence := 0
 var run_echo_hits := 0
 var run_kills := 0
+var player_level := 1
+var experience := 0
+var experience_to_next := BASE_EXPERIENCE_TO_LEVEL
+var movement_speed_multiplier := 1.0
+var fire_interval_multiplier := 1.0
+var bullet_range_multiplier := 1.0
+var level_up_pending := false
 var split_used := false
 var current_stage := 1
 var current_loop := 0
@@ -66,6 +75,7 @@ var shake_strength := 0.0
 var overlay: ColorRect
 var panel: PanelContainer
 var health_label: Label
+var experience_label: Label
 var objective_label: Label
 var alert_label: Label
 var status_label: Label
@@ -313,6 +323,13 @@ func _new_mission() -> void:
 	noise_sequence = 0
 	run_echo_hits = 0
 	run_kills = 0
+	player_level = 1
+	experience = 0
+	experience_to_next = BASE_EXPERIENCE_TO_LEVEL
+	movement_speed_multiplier = 1.0
+	fire_interval_multiplier = 1.0
+	bullet_range_multiplier = 1.0
+	level_up_pending = false
 	split_used = false
 	stage_result.clear()
 	ending = ""
@@ -351,7 +368,7 @@ func _update_player(delta: float) -> void:
 	var movement := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var aim := _aim_position()
 	if player["stun"] <= 0.0:
-		var speed := 225.0
+		var speed := 225.0 * movement_speed_multiplier
 		_move_actor(player, movement * speed * delta)
 		if movement.length_squared() > 0.001:
 			footsteps_clock -= delta
@@ -385,13 +402,13 @@ func _fire_player(aim: Vector2) -> void:
 		return
 	var angle: float = player["pos"].angle_to_point(aim)
 	player["angle"] = angle
-	player["shoot_cooldown"] = 0.24
+	player["shoot_cooldown"] = 0.24 * fire_interval_multiplier
 	last_shot = true
 	var direction := Vector2.RIGHT.rotated(angle)
 	bullets.append({
 		"pos": player["pos"] + direction * 19.0,
 		"velocity": direction * 650.0,
-		"life": 0.68,
+		"life": 0.68 * bullet_range_multiplier,
 	})
 	_add_noise(player["pos"], 355.0 * difficulty_scale, "shot", 0.7)
 	AudioManager.play("shot")
@@ -792,6 +809,7 @@ func _damage_enemy(enemy: Dictionary, amount: int, source: String) -> void:
 	if enemy["hp"] <= 0:
 		enemy["state"] = "down"
 		run_kills += 1
+		_gain_experience(EXPERIENCE_PER_KILL)
 		if source == "echo":
 			_set_message("回响击中了目标。")
 	else:
@@ -906,6 +924,53 @@ func _set_message(text: String) -> void:
 	message_time = 2.2
 
 
+func _gain_experience(amount: int) -> void:
+	experience += amount
+	experience_label.text = "LV.%d  EXP %d/%d" % [player_level, experience, experience_to_next]
+	_set_message("获得 %d 经验。" % amount)
+	if not level_up_pending and experience >= experience_to_next:
+		_begin_level_up()
+
+
+func _begin_level_up() -> void:
+	experience -= experience_to_next
+	player_level += 1
+	experience_to_next = BASE_EXPERIENCE_TO_LEVEL + (player_level - 1) * 25
+	level_up_pending = true
+	paused = true
+	_show_panel("信号进化 · Lv.%d" % player_level, "选择一项进化，继续深入虚空。")
+	var choices := [
+		{"id": "movement", "label": "相位加速 · 移动速度 +10%"},
+		{"id": "fire_rate", "label": "脉冲压缩 · 攻击间隔 -15%"},
+		{"id": "range", "label": "回响延展 · 子弹射程 +20%"},
+	]
+	choices.shuffle()
+	for choice in choices:
+		_add_panel_button(choice["label"], _choose_level_up.bind(choice["id"]))
+
+
+func _choose_level_up(upgrade_id: String) -> void:
+	match upgrade_id:
+		"movement":
+			movement_speed_multiplier *= 1.1
+		"fire_rate":
+			fire_interval_multiplier *= 0.85
+		"range":
+			bullet_range_multiplier *= 1.2
+		_:
+			push_error("Unknown level-up option: %s" % upgrade_id)
+			return
+	_set_message("进化完成：%s" % upgrade_id)
+	level_up_pending = false
+	if experience >= experience_to_next:
+		_begin_level_up()
+		return
+	paused = false
+	overlay.visible = false
+	_overlay_open = false
+	_update_hud()
+
+
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -921,9 +986,11 @@ func _build_ui() -> void:
 	top.offset_bottom = 58.0
 	root.add_child(top)
 	health_label = _new_label("SIGNAL  ◆ ◆ ◆", 13, CYAN)
+	experience_label = _new_label("LV.1  EXP 0/100", 13, PURPLE)
 	objective_label = _new_label("ECHOES  0 / 3", 13, Color(0.9, 0.94, 0.98))
 	alert_label = _new_label("未被发现", 13, CYAN)
 	top.add_child(health_label)
+	top.add_child(experience_label)
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(spacer)
@@ -1211,6 +1278,8 @@ func _resume_mission() -> void:
 
 
 func _toggle_pause() -> void:
+	if level_up_pending:
+		return
 	paused = not paused
 	if paused:
 		_show_pause()
@@ -1235,6 +1304,7 @@ func _update_hud() -> void:
 	for index in range(player["max_hp"]):
 		health += "◆ " if index < player["hp"] else "◇ "
 	health_label.text = "SIGNAL  " + health
+	experience_label.text = "LV.%d  EXP %d/%d" % [player_level, experience, experience_to_next]
 	objective_label.text = "第 %02d 区 · 回响  %d / %d" % [current_stage, _collected_count(), crystals.size()]
 	alert_label.text = "猎手已警觉" if alert_level > 0.28 else "未被发现"
 	alert_label.add_theme_color_override("font_color", RED if alert_level > 0.28 else CYAN)
