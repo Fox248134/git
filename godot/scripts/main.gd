@@ -70,18 +70,19 @@ var status_label: Label
 var rewind_label: Label
 var sonar_label: Label
 var quantum_label: Label
-var enemy_logic: RefCounted
-var player_logic: RefCounted
-var ui_logic: RefCounted
+var enemy_logic: Object
+var player_logic: Object
+var ui_logic: Object
+var _overlay_open := false
 
 
 func _ready() -> void:
 	enemy_logic = EnemyLogic.new()
-	enemy_logic.setup(self)
+	enemy_logic.call("setup", self)
 	player_logic = PlayerLogic.new()
-	player_logic.setup(self)
+	player_logic.call("setup", self)
 	ui_logic = UILogic.new()
-	ui_logic.setup(self)
+	ui_logic.call("setup", self)
 	_setup_input()
 	_new_mission()
 	_build_ui()
