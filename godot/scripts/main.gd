@@ -220,23 +220,32 @@ func _new_mission() -> void:
 	current_loop = int(GameState.loop_count)
 	difficulty_scale = GameState.difficulty_multiplier(current_stage, current_loop)
 	level_walls.clear()
-	level_walls.append_array(WALLS)
-	if current_stage == 2:
+	if current_stage == 1:
+		level_walls.append_array(WALLS)
+	elif current_stage == 2:
 		level_walls.append_array([
-			Rect2(350, 90, 26, 160),
-			Rect2(350, 340, 26, 190),
-			Rect2(420, 420, 165, 24),
-			Rect2(700, 245, 125, 24),
-			Rect2(870, 360, 24, 115),
+			Rect2(250, 80, 24, 160),
+			Rect2(250, 340, 24, 250),
+			Rect2(350, 265, 190, 24),
+			Rect2(350, 265, 24, 135),
+			Rect2(560, 90, 24, 150),
+			Rect2(620, 300, 200, 24),
+			Rect2(790, 300, 24, 170),
+			Rect2(900, 145, 24, 135),
+			Rect2(900, 480, 180, 24),
+			Rect2(1030, 80, 24, 145),
 		])
-	elif current_stage >= 3:
+	else:
 		level_walls.append_array([
-			Rect2(330, 105, 26, 170),
-			Rect2(330, 395, 26, 210),
-			Rect2(450, 225, 175, 24),
-			Rect2(650, 485, 185, 24),
-			Rect2(865, 170, 24, 180),
-			Rect2(970, 400, 130, 24),
+			Rect2(320, 90, 24, 185),
+			Rect2(320, 390, 24, 235),
+			Rect2(410, 180, 170, 24),
+			Rect2(480, 180, 24, 160),
+			Rect2(610, 360, 210, 24),
+			Rect2(610, 80, 24, 155),
+			Rect2(790, 145, 165, 24),
+			Rect2(920, 145, 24, 205),
+			Rect2(850, 420, 24, 170),
 		])
 	alarm_nodes.clear()
 	if current_stage >= 2:
@@ -555,7 +564,7 @@ func _update_bullets(delta: float) -> void:
 		bullet["pos"] += bullet["velocity"] * delta
 		bullet["life"] -= delta
 		var wall_hit := false
-		for wall in WALLS:
+		for wall in level_walls:
 			if _circle_hits_rect(bullet["pos"], 2.0, wall):
 				wall_hit = true
 				break
@@ -842,7 +851,7 @@ func _can_occupy(position: Vector2, radius: float) -> bool:
 		return false
 	if position.y < 43.0 + radius or position.y > WORLD_SIZE.y - 43.0 - radius:
 		return false
-	for wall in WALLS:
+	for wall in level_walls:
 		if _circle_hits_rect(position, radius, wall):
 			return false
 	return true
@@ -861,7 +870,7 @@ func _line_of_sight(start: Vector2, finish: Vector2) -> bool:
 	var steps := maxi(1, ceili(distance / 8.0))
 	for step in range(1, steps):
 		var position := start.lerp(finish, float(step) / float(steps))
-		for wall in WALLS:
+		for wall in level_walls:
 			if wall.has_point(position):
 				return false
 	return true
@@ -973,11 +982,32 @@ func _show_menu() -> void:
 		GameState.resonance_tokens,
 		GameState.best_time_seconds,
 	])
-	_add_panel_button("进入第 %02d 区" % current_stage, _start_mission)
+	panel.custom_minimum_size = Vector2(520, 470)
+	panel.position = Vector2(-260, -235)
+	var stage_names := ["第一关", "第二关", "第三关"]
+	for stage in range(1, GameState.MAX_STAGE + 1):
+		var unlocked := stage <= GameState.unlocked_stage
+		var stage_button := Button.new()
+		stage_button.text = stage_names[stage - 1] + ("" if unlocked else " · 锁定")
+		stage_button.custom_minimum_size = Vector2(0, 38)
+		stage_button.disabled = not unlocked
+		stage_button.pressed.connect(_select_stage.bind(stage))
+		panel.get_child(0).add_child(stage_button)
 	_add_panel_button("共鸣工坊", _show_shop)
 	_add_panel_button("设置", _show_settings)
 	_add_panel_button("退出游戏", _quit_game)
 	_add_small_note("WASD / 左摇杆移动 · 鼠标 / 右摇杆瞄准 · 按住左键射击")
+	panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	panel.position = Vector2(-panel.custom_minimum_size.x * 0.5, -panel.custom_minimum_size.y * 0.5)
+
+
+func _select_stage(stage: int) -> void:
+	if stage < 1 or stage > GameState.MAX_STAGE or stage > GameState.unlocked_stage:
+		push_warning("Ignored selection of locked or invalid stage %d." % stage)
+		return
+	GameState.current_stage = stage
+	GameState.save_progress()
+	_start_mission()
 
 
 func _show_pause() -> void:
@@ -1219,7 +1249,7 @@ func _draw() -> void:
 		draw_line(Vector2(44, y), Vector2(WORLD_SIZE.x - 44, y), Color(0.19, 0.27, 0.34, 0.15), 1.0)
 	draw_rect(Rect2(43, 43, WORLD_SIZE.x - 86, WORLD_SIZE.y - 86), Color(0.49, 0.91, 0.88, 0.16), false, 1.0)
 
-	for wall in WALLS:
+	for wall in level_walls:
 		draw_rect(wall.grow(3.0), Color(0.0, 0.0, 0.0, 0.2))
 		draw_rect(wall, Color(0.09, 0.14, 0.19))
 		draw_rect(wall, Color(0.42, 0.58, 0.64, 0.34), false, 1.0)
