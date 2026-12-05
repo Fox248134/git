@@ -19,6 +19,8 @@ const CYAN := Color(0.49, 0.91, 0.88)
 const PURPLE := Color(0.66, 0.58, 1.0)
 const RED := Color(0.96, 0.43, 0.53)
 const TAU := PI * 2.0
+const MAX_SOUND_RESPONDERS := 2
+const ENEMY_ATTACK_WINDUP := 0.72
 const EnemyLogic = preload("res://scripts/enemy.gd")
 const PlayerLogic = preload("res://scripts/player.gd")
 const UILogic = preload("res://scripts/ui.gd")
@@ -324,6 +326,7 @@ func _make_enemy(enemy_id: int, position: Vector2, patrol: Array) -> Dictionary:
 		"stun": 0.0,
 		"suspicion": 0.0,
 		"heard_noise_id": -1,
+		"sound_response": false,
 		"search_origin": position,
 		"search_index": -1,
 		"attack_timer": 0.0,
@@ -598,6 +601,7 @@ func _update_enemies(delta: float) -> void:
 			enemy["suspicion"] = minf(1.0, enemy["suspicion"] + delta * 1.8 * difficulty_scale)
 			if enemy["suspicion"] >= 0.72:
 				enemy["state"] = "hunt"
+				enemy["sound_response"] = false
 				enemy["target"] = player["pos"]
 				enemy["timer"] = 2.2
 				alert_level = minf(1.0, alert_level + delta * 0.65)
@@ -611,12 +615,14 @@ func _update_enemies(delta: float) -> void:
 		if enemy["state"] != "hunt":
 			var sound := _nearest_sound(enemy["pos"])
 			if not sound.is_empty() and sound["id"] != enemy["heard_noise_id"]:
-				enemy["heard_noise_id"] = sound["id"]
-				enemy["state"] = "investigate"
-				enemy["target"] = sound["pos"]
-				enemy["search_origin"] = sound["pos"]
-				enemy["search_index"] = -1
-				enemy["timer"] = 3.2 if sound["kind"] in ["sonar", "alarm"] else 1.8
+				if enemy["sound_response"] or _sound_response_count() < MAX_SOUND_RESPONDERS:
+					enemy["heard_noise_id"] = sound["id"]
+					enemy["sound_response"] = true
+					enemy["state"] = "investigate"
+					enemy["target"] = sound["pos"]
+					enemy["search_origin"] = sound["pos"]
+					enemy["search_index"] = -1
+					enemy["timer"] = 3.2 if sound["kind"] in ["sonar", "alarm"] else 1.8
 
 		_update_enemy_state(enemy, delta, player_visible and enemy["suspicion"] >= 0.72)
 
@@ -639,7 +645,7 @@ func _update_enemy_state(enemy: Dictionary, delta: float, player_visible: bool) 
 		"investigate":
 			enemy["timer"] -= delta
 			target = enemy["target"]
-			speed = 69.0 * difficulty_scale
+			speed = 78.0 * difficulty_scale
 			if enemy["pos"].distance_to(target) < 20.0:
 				enemy["state"] = "search"
 				enemy["search_index"] = -1
@@ -647,10 +653,11 @@ func _update_enemy_state(enemy: Dictionary, delta: float, player_visible: bool) 
 				target = enemy["target"]
 			elif enemy["timer"] <= 0.0:
 				enemy["state"] = "patrol"
+				enemy["sound_response"] = false
 		"search":
 			enemy["timer"] -= delta
 			target = enemy["target"]
-			speed = 53.0 * difficulty_scale
+			speed = 60.0 * difficulty_scale
 			if enemy["timer"] <= 0.0 or enemy["pos"].distance_to(target) < 15.0:
 				_advance_search_target(enemy)
 				target = enemy["target"]
@@ -669,15 +676,24 @@ func _update_enemy_state(enemy: Dictionary, delta: float, player_visible: bool) 
 
 	if enemy["state"] == "hunt" and enemy["attack_cooldown"] <= 0.0 and enemy["pos"].distance_to(player["pos"]) < 78.0:
 		enemy["state"] = "windup"
-		enemy["attack_timer"] = 1.0
+		enemy["attack_timer"] = ENEMY_ATTACK_WINDUP
 		enemy["attack_target"] = player["pos"]
 		enemy["angle"] = enemy["pos"].angle_to_point(player["pos"])
+
+
+func _sound_response_count() -> int:
+	var count := 0
+	for responder in enemies:
+		if responder["hp"] > 0 and responder["sound_response"]:
+			count += 1
+	return count
 
 
 func _advance_search_target(enemy: Dictionary) -> void:
 	enemy["search_index"] += 1
 	if enemy["search_index"] >= 4:
 		enemy["state"] = "patrol"
+		enemy["sound_response"] = false
 		return
 	var phase := float(enemy["id"]) * 1.73 + float(enemy["search_index"]) * TAU / 4.0
 	var radius := 30.0 + float((enemy["id"] + enemy["search_index"]) % 2) * 22.0
@@ -693,6 +709,7 @@ func _update_enemy_attack(enemy: Dictionary, delta: float) -> void:
 	var attack_target: Vector2 = enemy["attack_target"]
 	var hit:bool = player["pos"].distance_to(attack_target) <= 35.0 and enemy["pos"].distance_to(attack_target) <= 92.0
 	enemy["attack_cooldown"] = 1.65
+	enemy["sound_response"] = false
 	enemy["search_origin"] = attack_target
 	enemy["search_index"] = -1
 	enemy["state"] = "search"
@@ -1276,8 +1293,9 @@ func _draw_enemy(enemy: Dictionary) -> void:
 	if enemy["hp"] <= 0:
 		draw_arc(position, 12.0, 0.0, TAU * 0.7, 24, Color(0.48, 0.56, 0.65, 0.5), 1.5)
 		return
-	var aware: bool = enemy["state"] in ["hunt", "investigate"]
-	var color := Color(1.0, 0.44, 0.54) if aware else Color(0.7, 0.43, 0.56)
+	var preparing_attack: bool = enemy["state"] == "windup"
+	var aware: bool = enemy["state"] in ["hunt", "investigate", "windup"]
+	var color := Color(1.0, 0.24, 0.28) if preparing_attack else Color(1.0, 0.44, 0.54) if aware else Color(0.7, 0.43, 0.56)
 	var cone := PackedVector2Array([position])
 	for index in range(13):
 		var angle: float = enemy["angle"] - 0.36 + float(index) * 0.72 / 12.0
@@ -1285,8 +1303,14 @@ func _draw_enemy(enemy: Dictionary) -> void:
 	cone.append(position)
 	draw_colored_polygon(cone, Color(RED, 0.075 if aware else 0.035))
 	_draw_ship(position, enemy["angle"], color, 1.0)
+	if preparing_attack:
+		var attack_target: Vector2 = enemy["attack_target"]
+		var warning_alpha := 0.55 + sin(elapsed * 24.0) * 0.25
+		draw_line(position, attack_target, Color(RED, warning_alpha), 2.0)
+		draw_arc(attack_target, 35.0, 0.0, TAU, 36, Color(RED, warning_alpha), 2.0)
 	if aware:
-		draw_string(ThemeDB.fallback_font, position + Vector2(-29, -21), "追踪中" if enemy["state"] == "hunt" else "调查中", HORIZONTAL_ALIGNMENT_CENTER, 58, 9, Color(1.0, 0.62, 0.68))
+		var state_label := "蓄力攻击" if preparing_attack else "追踪中" if enemy["state"] == "hunt" else "调查中"
+		draw_string(ThemeDB.fallback_font, position + Vector2(-29, -21), state_label, HORIZONTAL_ALIGNMENT_CENTER, 58, 9, Color(1.0, 0.62, 0.68))
 
 
 func _draw_quantum() -> void:
