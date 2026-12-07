@@ -16,6 +16,7 @@ var completed_runs := 0
 var best_time_seconds := 0.0
 var current_stage := 1
 var unlocked_stage := 1
+var launch_selected_stage := false
 var loop_count := 0
 var total_score := 0
 var resonance_tokens := 0
@@ -88,16 +89,16 @@ func record_stage(
 	completed_runs += 1
 	if best_time_seconds <= 0.0 or run_time < best_time_seconds:
 		best_time_seconds = run_time
-	var base_score := shards * 350 + kills * 220 + echo_hits * 90
+	var base_score: int = shards * 350 + kills * 220 + echo_hits * 90
 	base_score += maxi(0, 850 - int(run_time * 4.0))
 	base_score += int(500.0 * float(health_left) / float(maxi(1, max_health)))
 	if health_left == max_health:
 		base_score += 250
 	if alert < 0.2:
 		base_score += 350
-	var score := int(base_score * (1.0 + loop * 0.3 + (stage - 1) * 0.12))
-	var rank := "S" if score >= 3300 else "A" if score >= 2400 else "B" if score >= 1600 else "C"
-	var reward := 2 + int(score / 1500) + (2 if rank == "S" else 1 if rank == "A" else 0) + loop
+	var score: int = int(base_score * (1.0 + loop * 0.3 + (stage - 1) * 0.12))
+	var rank: String = "S" if score >= 3300 else "A" if score >= 2400 else "B" if score >= 1600 else "C"
+	var reward: int = 2 + int(score / 1500) + (2 if rank == "S" else 1 if rank == "A" else 0) + loop
 	total_score += score
 	resonance_tokens += reward
 	current_stage = stage
@@ -128,7 +129,7 @@ func record_stage(
 func record_run(victory: bool, elapsed: float, run_echo_hits: int) -> Dictionary:
 	if not victory:
 		return record_failure(0, 0, run_echo_hits)
-	var max_health := 3 + int(upgrades.get("vitality", 0))
+	var max_health: int = 3 + int(upgrades.get("vitality", 0))
 	return record_stage(
 		current_stage,
 		loop_count,
@@ -144,8 +145,8 @@ func record_run(victory: bool, elapsed: float, run_echo_hits: int) -> Dictionary
 
 func record_failure(kills: int, shards: int, echo_hits: int) -> Dictionary:
 	total_runs += 1
-	var score := kills * 120 + echo_hits * 60 + shards * 180
-	var reward := int(shards / 2)
+	var score: int = kills * 120 + echo_hits * 60 + shards * 180
+	var reward: int = int(shards / 2)
 	total_score += score
 	resonance_tokens += reward
 	save_progress()
@@ -155,7 +156,7 @@ func record_failure(kills: int, shards: int, echo_hits: int) -> Dictionary:
 func upgrade_cost(upgrade_id: String) -> int:
 	if not UPGRADE_BASE_COSTS.has(upgrade_id):
 		return -1
-	var level := int(upgrades.get(upgrade_id, 0))
+	var level: int = int(upgrades.get(upgrade_id, 0))
 	if level >= UPGRADE_LIMITS[upgrade_id]:
 		return -1
 	return int(UPGRADE_BASE_COSTS[upgrade_id]) + level * 2
@@ -179,6 +180,6 @@ func unlock_achievement(achievement_id: String) -> void:
 		return
 	achievements[achievement_id] = true
 	save_progress()
-	var steam_bridge := get_node_or_null("/root/SteamBridge")
+	var steam_bridge: Node = get_node_or_null("/root/SteamBridge")
 	if steam_bridge != null:
 		steam_bridge.unlock_achievement(achievement_id)

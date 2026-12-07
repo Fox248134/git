@@ -10,6 +10,7 @@ var status_label: Label
 
 
 func _ready() -> void:
+	stage_selected.connect(_on_stage_selected)
 	var background := ColorRect.new()
 	background.color = Color(0.025, 0.035, 0.055)
 	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -45,7 +46,7 @@ func _ready() -> void:
 	layout.add_child(description)
 
 	for stage in range(1, GameState.MAX_STAGE + 1):
-		var unlocked := stage <= GameState.unlocked_stage
+		var unlocked: bool = stage <= GameState.unlocked_stage
 		var button := Button.new()
 		button.text = STAGE_NAMES[stage - 1] + ("  ·  已解锁" if unlocked else "  ·  锁定")
 		button.custom_minimum_size = Vector2(0, 44)
@@ -77,10 +78,21 @@ func _select_stage(stage: int) -> void:
 		push_warning("Ignored selection of locked or invalid stage %d." % stage)
 		return
 	selected_stage = stage
-	GameState.current_stage = stage
-	GameState.save_progress()
 	status_label.text = "%s 已选择" % STAGE_NAMES[stage - 1]
 	stage_selected.emit(stage)
+
+
+func _on_stage_selected(stage: int) -> void:
+	if stage < 1 or stage > GameState.MAX_STAGE or stage > GameState.unlocked_stage:
+		push_warning("Ignored signal for locked or invalid stage %d." % stage)
+		return
+	GameState.current_stage = stage
+	GameState.save_progress()
+	var error := get_tree().change_scene_to_file("res://scenes/main.tscn")
+	if error != OK:
+		push_error("Could not load the main game scene (%s)." % error_string(error))
+		return
+	GameState.launch_selected_stage = true
 
 
 func _return_to_main_menu() -> void:

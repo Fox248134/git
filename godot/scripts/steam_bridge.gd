@@ -29,7 +29,7 @@ func unlock_achievement(achievement_id: String) -> void:
 
 
 func _initialize_steam() -> void:
-	var app_id := int(ProjectSettings.get_setting("echoes/steam_app_id", 0))
+	var app_id: int = int(ProjectSettings.get_setting("echoes/steam_app_id", 0))
 	if app_id <= 0:
 		_warn_unavailable("Set echoes/steam_app_id and install GodotSteam to enable Steamworks.")
 		return

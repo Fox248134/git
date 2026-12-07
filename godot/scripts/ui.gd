@@ -90,9 +90,9 @@ func _new_label(text: String, size: int, color: Color) -> Label:
 
 func show_menu() -> void:
 	shop_return_screen = "menu"
-	var current_stage := int(game.get("current_stage"))
-	var current_loop := int(game.get("current_loop"))
-	var loop_text := " · 虚空轮回 %d" % current_loop if current_loop > 0 else ""
+	var current_stage: int = int(game.get("current_stage"))
+	var current_loop: int = int(game.get("current_loop"))
+	var loop_text: String = " · 虚空轮回 %d" % current_loop if current_loop > 0 else ""
 	_show_panel("ECHOES OF THE VOID", "第 %02d 区%s\\n总分 %d · 共鸣币 %d · 最佳 %.1f 秒" % [
 		current_stage,
 		loop_text,
@@ -116,7 +116,7 @@ func show_pause() -> void:
 
 func show_settings() -> void:
 	_show_panel("设置", "音量、画面和手柄灵敏度会自动保存。")
-	var volume_label := _new_label("主音量  %d%%" % int(float(GameState.settings["master_volume"]) * 100.0), 13, Color(0.87, 0.91, 0.97))
+	var volume_label: Label = _new_label("主音量  %d%%" % int(float(GameState.settings["master_volume"]) * 100.0), 13, Color(0.87, 0.91, 0.97))
 	panel.get_child(0).add_child(volume_label)
 	var volume_slider := HSlider.new()
 	volume_slider.min_value = 0.0
@@ -137,7 +137,7 @@ func show_settings() -> void:
 		GameState.save_progress()
 	)
 	panel.get_child(0).add_child(shake_toggle)
-	var sensitivity_label := _new_label("手柄瞄准灵敏度  %.1fx" % float(GameState.settings["gamepad_sensitivity"]), 13, Color(0.87, 0.91, 0.97))
+	var sensitivity_label: Label = _new_label("手柄瞄准灵敏度  %.1fx" % float(GameState.settings["gamepad_sensitivity"]), 13, Color(0.87, 0.91, 0.97))
 	panel.get_child(0).add_child(sensitivity_label)
 	var sensitivity_slider := HSlider.new()
 	sensitivity_slider.min_value = 0.5
@@ -165,12 +165,12 @@ func _return_from_settings() -> void:
 func show_ending() -> void:
 	shop_return_screen = "ending"
 	var ending: String = game.get("ending")
-	var current_stage := int(game.get("current_stage"))
+	var current_stage: int = int(game.get("current_stage"))
 	var stage_result: Dictionary = game.get("stage_result")
 	if ending == "win":
-		var next_stage := int(stage_result.get("next_stage", GameState.current_stage))
-		var next_loop := int(stage_result.get("next_loop", GameState.loop_count))
-		var next_label := "开启虚空轮回 %d+" % next_loop if current_stage == GameState.MAX_STAGE else "进入第 %02d 区" % next_stage
+		var next_stage: int = int(stage_result.get("next_stage", GameState.current_stage))
+		var next_loop: int = int(stage_result.get("next_loop", GameState.loop_count))
+		var next_label: String = "开启虚空轮回 %d+" % next_loop if current_stage == GameState.MAX_STAGE else "进入第 %02d 区" % next_stage
 		_show_panel(
 			"区域 %02d 清除 · %s 级" % [current_stage, stage_result.get("rank", "C")],
 			"得分 %d · 获得 %d 枚共鸣币\\n总分 %d · 最佳时间 %.1f 秒\\n猎手击倒 %d · 回响命中 %d" % [
@@ -199,18 +199,18 @@ func show_ending() -> void:
 
 func show_shop() -> void:
 	_show_panel("共鸣工坊", "共鸣币：%d · 每项升级最多两级" % GameState.resonance_tokens)
-	var options := [
+	var options: Array = [
 		["vitality", "稳态外壳", "最大信号 +1", 2],
 		["temporal", "记忆扩容", "回溯时长 +1 秒", 2],
 		["sonar", "聚焦声纹", "声波冷却 -0.3 秒", 2],
 	]
 	for option in options:
 		var upgrade_id: String = option[0]
-		var level := int(GameState.upgrades.get(upgrade_id, 0))
-		var row_label := _new_label("%s  Lv.%d/%d  ·  %s" % [option[1], level, option[3], option[2]], 13, Color(0.87, 0.91, 0.97))
+		var level: int = int(GameState.upgrades.get(upgrade_id, 0))
+		var row_label: Label = _new_label("%s  Lv.%d/%d  ·  %s" % [option[1], level, option[3], option[2]], 13, Color(0.87, 0.91, 0.97))
 		panel.get_child(0).add_child(row_label)
 		var cost := GameState.upgrade_cost(upgrade_id)
-		var button_text := "已满级" if cost < 0 else "购买升级 · %d 共鸣币" % cost
+		var button_text: String = "已满级" if cost < 0 else "购买升级 · %d 共鸣币" % cost
 		var button := Button.new()
 		button.text = button_text
 		button.custom_minimum_size = Vector2(0, 34)

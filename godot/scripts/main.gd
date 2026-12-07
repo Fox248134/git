@@ -19,6 +19,7 @@ const CYAN := Color(0.49, 0.91, 0.88)
 const PURPLE := Color(0.66, 0.58, 1.0)
 const RED := Color(0.96, 0.43, 0.53)
 const TAU := PI * 2.0
+const QUANTUM_DECOY_DURATION := 3.0
 const EXPERIENCE_PER_KILL := 25
 const BASE_EXPERIENCE_TO_LEVEL := 100
 const MAX_SOUND_RESPONDERS := 2
@@ -41,6 +42,7 @@ var echo: Dictionary = {}
 var exit_position := Vector2(1110, 112)
 var quantum_anchor := Vector2.ZERO
 var quantum_active := false
+var quantum_lifetime := 0.0
 var quantum_cooldown := 0.0
 var sonar_cooldown := 0.0
 var history_clock := 0.0
@@ -75,6 +77,8 @@ var shake_strength := 0.0
 var overlay: ColorRect
 var panel: PanelContainer
 var health_label: Label
+@onready var health_bar: ProgressBar = $CanvasLayer/Control/HealthBar
+@onready var state_label: Label = $CanvasLayer/Control/StateLabel
 var experience_label: Label
 var objective_label: Label
 var alert_label: Label
@@ -99,13 +103,17 @@ func _ready() -> void:
 	_new_mission()
 	_build_ui()
 	_show_menu()
+	_update_player_status_ui()
+	if GameState.launch_selected_stage:
+		GameState.launch_selected_stage = false
+		call_deferred("_start_mission")
 	set_process(true)
 
 
 func _physics_process(raw_delta: float) -> void:
 	if not active or paused:
 		return
-	var delta := minf(raw_delta, 0.05)
+	var delta: float = minf(raw_delta, 0.05)
 	elapsed += delta
 	message_time = maxf(0.0, message_time - delta)
 	sonar_cooldown = maxf(0.0, sonar_cooldown - delta)
@@ -117,6 +125,7 @@ func _physics_process(raw_delta: float) -> void:
 	_tick_noises(delta)
 
 	if _update_rewind(delta):
+		_update_quantum(delta)
 		_update_alarm_nodes(delta)
 		_update_enemies(delta)
 		_update_echo(delta)
@@ -127,7 +136,7 @@ func _physics_process(raw_delta: float) -> void:
 		return
 
 	_update_player(delta)
-	_update_quantum()
+	_update_quantum(delta)
 	_update_alarm_nodes(delta)
 	_update_enemies(delta)
 	_update_bullets(delta)
@@ -267,7 +276,7 @@ func _new_mission() -> void:
 		alarm_nodes.append(
 			{"id": 2, "pos": Vector2(685, 545), "radius": 115.0, "cooldown": 5.0, "phase": 3.1, "disabled": false, "pulse": 0.0}
 		)
-	var max_health := 3 + int(GameState.upgrades.get("vitality", 0))
+	var max_health: int = 3 + int(GameState.upgrades.get("vitality", 0))
 	player = {
 		"pos": Vector2(95, 620),
 		"radius": 13.0,
@@ -312,6 +321,7 @@ func _new_mission() -> void:
 	rewind_frames.clear()
 	echo.clear()
 	quantum_active = false
+	quantum_lifetime = 0.0
 	quantum_anchor = player["pos"]
 	quantum_cooldown = 0.0
 	sonar_cooldown = 0.0
@@ -351,12 +361,15 @@ func _make_enemy(enemy_id: int, position: Vector2, patrol: Array) -> Dictionary:
 		"timer": 0.0,
 		"stun": 0.0,
 		"suspicion": 0.0,
+		"decoy_focus": false,
+		"decoy_grace": 0.0,
 		"heard_noise_id": -1,
 		"sound_response": false,
 		"search_origin": position,
 		"search_index": -1,
 		"attack_timer": 0.0,
 		"attack_target": position,
+		"attack_target_is_decoy": false,
 		"attack_cooldown": 0.0,
 		"hp": 2,
 		"reveal": 0.0,
@@ -368,7 +381,7 @@ func _update_player(delta: float) -> void:
 	var movement := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var aim := _aim_position()
 	if player["stun"] <= 0.0:
-		var speed := 225.0 * movement_speed_multiplier
+		var speed: float = 225.0 * movement_speed_multiplier
 		_move_actor(player, movement * speed * delta)
 		if movement.length_squared() > 0.001:
 			footsteps_clock -= delta
@@ -386,13 +399,13 @@ func _aim_position() -> Vector2:
 	var aim_stick := Vector2.ZERO
 	var pads := Input.get_connected_joypads()
 	if not pads.is_empty():
-		var pad := pads[0]
+		var pad = pads[0]
 		aim_stick = Vector2(
 			Input.get_joy_axis(pad, JOY_AXIS_RIGHT_X),
 			Input.get_joy_axis(pad, JOY_AXIS_RIGHT_Y)
 		)
 	if aim_stick.length() > 0.23:
-		var sensitivity := float(GameState.settings.get("gamepad_sensitivity", 1.0))
+		var sensitivity: float = float(GameState.settings.get("gamepad_sensitivity", 1.0))
 		return player["pos"] + aim_stick.normalized() * 360.0 * sensitivity
 	return get_global_mouse_position()
 
@@ -414,8 +427,13 @@ func _fire_player(aim: Vector2) -> void:
 	AudioManager.play("shot")
 
 
-func _update_quantum() -> void:
+func _update_quantum(delta: float) -> void:
 	if not quantum_active:
+		return
+	quantum_lifetime -= delta
+	if quantum_lifetime <= 0.0:
+		_collapse_quantum_decoy()
+		_set_message("量子诱饵的存在时间结束。")
 		return
 	var direction:Vector2 = player["pos"].direction_to(_aim_position())
 	var candidate:Vector2 = player["pos"] - direction * 176.0
@@ -427,13 +445,36 @@ func _toggle_quantum() -> void:
 	if quantum_cooldown > 0.0:
 		_set_message("量子态仍在坍缩冷却中。")
 		return
-	quantum_active = not quantum_active
 	if quantum_active:
-		split_used = true
-		_set_message("量子叠加已建立：分身位于准星另一侧。")
-		AudioManager.play("quantum")
-	else:
+		_collapse_quantum_decoy(false)
 		_set_message("量子叠加已解除。")
+	else:
+		quantum_active = true
+		quantum_lifetime = QUANTUM_DECOY_DURATION
+		split_used = true
+		_set_message("量子诱饵已建立：可吸引敌人 3 秒。")
+		AudioManager.play("quantum")
+	queue_redraw()
+
+
+func _collapse_quantum_decoy(apply_cooldown := true) -> void:
+	if not quantum_active:
+		return
+	quantum_active = false
+	quantum_lifetime = 0.0
+	if apply_cooldown:
+		quantum_cooldown = maxf(quantum_cooldown, 1.6)
+	for enemy in enemies:
+		if not enemy["decoy_focus"]:
+			continue
+		enemy["decoy_focus"] = false
+		enemy["decoy_grace"] = 1.4
+		enemy["state"] = "investigate"
+		enemy["target"] = quantum_anchor
+		enemy["search_origin"] = quantum_anchor
+		enemy["search_index"] = -1
+		enemy["timer"] = 2.0
+		enemy["attack_target_is_decoy"] = false
 	queue_redraw()
 
 
@@ -534,7 +575,7 @@ func _record_history(delta: float) -> void:
 	while history_clock >= HISTORY_STEP:
 		history_clock -= HISTORY_STEP
 		history.append(_snapshot())
-		var history_limit := 151 + int(GameState.upgrades.get("temporal", 0)) * 30
+		var history_limit: int = 151 + int(GameState.upgrades.get("temporal", 0)) * 30
 		if history.size() > history_limit:
 			history.pop_front()
 
@@ -561,13 +602,13 @@ func _update_echo(delta: float) -> void:
 
 
 func _echo_shot(frame: Dictionary) -> void:
-	var direction := Vector2.RIGHT.rotated(frame["angle"])
+	var direction: Vector2 = Vector2.RIGHT.rotated(frame["angle"])
 	for enemy in enemies:
 		if enemy["hp"] <= 0:
 			continue
 		var offset: Vector2 = enemy["pos"] - frame["pos"]
-		var along := offset.dot(direction)
-		var across := absf(offset.cross(direction))
+		var along: float = offset.dot(direction)
+		var across: float = absf(offset.cross(direction))
 		if along > 0.0 and along < 440.0 and across < 23.0:
 			if _line_of_sight(frame["pos"], enemy["pos"]):
 				_damage_enemy(enemy, 1, "echo")
@@ -603,6 +644,7 @@ func _update_enemies(delta: float) -> void:
 		enemy["flash"] = maxf(0.0, enemy["flash"] - delta)
 		enemy["reveal"] = maxf(0.0, enemy["reveal"] - delta)
 		enemy["stun"] = maxf(0.0, enemy["stun"] - delta)
+		enemy["decoy_grace"] = maxf(0.0, enemy["decoy_grace"] - delta)
 		enemy["attack_cooldown"] = maxf(0.0, enemy["attack_cooldown"] - delta)
 		if enemy["stun"] > 0.0:
 			continue
@@ -610,20 +652,21 @@ func _update_enemies(delta: float) -> void:
 			_update_enemy_attack(enemy, delta)
 			continue
 
-		var alert_boost := 1.0 + alert_level * 0.12
-		var vision_range := 315.0 * difficulty_scale * alert_boost
-		var view_angle := minf(1.22, 0.86 * difficulty_scale * alert_boost)
-		var player_visible := _can_see(enemy, player["pos"], vision_range, view_angle)
-		var anchor_visible := quantum_active and _can_see(enemy, quantum_anchor, vision_range, view_angle)
-		if quantum_active and (player_visible or anchor_visible):
-			quantum_active = false
-			quantum_cooldown = 1.6
-			enemy["state"] = "investigate"
-			enemy["target"] = player["pos"] if player_visible else quantum_anchor
-			enemy["timer"] = 2.0
-			_set_message("被观察到了：量子态坍缩！")
+		var alert_boost: float = 1.0 + alert_level * 0.12
+		var vision_range: float = 315.0 * difficulty_scale * alert_boost
+		var view_angle: float = minf(1.22, 0.86 * difficulty_scale * alert_boost)
+		var player_visible: bool = _can_see(enemy, player["pos"], vision_range, view_angle)
+		var decoy_visible: bool = quantum_active and _can_see(enemy, quantum_anchor, vision_range, view_angle)
+		if decoy_visible:
+			enemy["decoy_focus"] = true
+			enemy["state"] = "hunt"
+			enemy["target"] = quantum_anchor
+			enemy["timer"] = 2.2
 
-		if player_visible:
+		if enemy["decoy_focus"] and quantum_active:
+			enemy["target"] = quantum_anchor
+		elif player_visible and enemy["decoy_grace"] <= 0.0:
+			enemy["decoy_focus"] = false
 			enemy["suspicion"] = minf(1.0, enemy["suspicion"] + delta * 1.8 * difficulty_scale)
 			if enemy["suspicion"] >= 0.72:
 				enemy["state"] = "hunt"
@@ -638,8 +681,8 @@ func _update_enemies(delta: float) -> void:
 		else:
 			enemy["suspicion"] = maxf(0.0, enemy["suspicion"] - delta * 0.55)
 
-		if enemy["state"] != "hunt":
-			var sound := _nearest_sound(enemy["pos"])
+		if enemy["state"] != "hunt" and not enemy["decoy_focus"]:
+			var sound: Dictionary = _nearest_sound(enemy["pos"])
 			if not sound.is_empty() and sound["id"] != enemy["heard_noise_id"]:
 				if enemy["sound_response"] or _sound_response_count() < MAX_SOUND_RESPONDERS:
 					enemy["heard_noise_id"] = sound["id"]
@@ -650,22 +693,26 @@ func _update_enemies(delta: float) -> void:
 					enemy["search_index"] = -1
 					enemy["timer"] = 3.2 if sound["kind"] in ["sonar", "alarm"] else 1.8
 
-		_update_enemy_state(enemy, delta, player_visible and enemy["suspicion"] >= 0.72)
+		var target_visible: bool = bool(enemy["decoy_focus"]) and quantum_active
+		target_visible = target_visible or (player_visible and enemy["suspicion"] >= 0.72 and enemy["decoy_grace"] <= 0.0)
+		_update_enemy_state(enemy, delta, target_visible)
 
 	alert_level = maxf(0.0, alert_level - delta * (0.025 if _any_hunter() else 0.09))
 
 
 func _update_enemy_state(enemy: Dictionary, delta: float, player_visible: bool) -> void:
 	var target: Vector2 = enemy["target"]
-	var speed := 49.0 * difficulty_scale * (1.0 + alert_level * 0.12)
+	var speed: float = 49.0 * difficulty_scale * (1.0 + alert_level * 0.12)
 	match enemy["state"]:
 		"hunt":
 			enemy["timer"] -= delta
-			if not player_visible and enemy["timer"] <= 0.0:
+			if not player_visible and not (enemy["decoy_focus"] and quantum_active) and enemy["timer"] <= 0.0:
 				enemy["state"] = "search"
 				enemy["search_origin"] = enemy["target"]
 				enemy["search_index"] = -1
 				_advance_search_target(enemy)
+			if enemy["decoy_focus"] and quantum_active:
+				enemy["target"] = quantum_anchor
 			target = enemy["target"]
 			speed = 103.0 * difficulty_scale * (1.0 + alert_level * 0.16)
 		"investigate":
@@ -700,11 +747,13 @@ func _update_enemy_state(enemy: Dictionary, delta: float, player_visible: bool) 
 		enemy["angle"] = enemy["pos"].angle_to_point(target)
 		_move_actor(enemy, Vector2.RIGHT.rotated(enemy["angle"]) * speed * delta)
 
-	if enemy["state"] == "hunt" and enemy["attack_cooldown"] <= 0.0 and enemy["pos"].distance_to(player["pos"]) < 78.0:
+	var attack_target: Vector2 = quantum_anchor if enemy["decoy_focus"] and quantum_active else player["pos"]
+	if enemy["state"] == "hunt" and enemy["attack_cooldown"] <= 0.0 and enemy["pos"].distance_to(attack_target) < 78.0:
 		enemy["state"] = "windup"
 		enemy["attack_timer"] = ENEMY_ATTACK_WINDUP
-		enemy["attack_target"] = player["pos"]
-		enemy["angle"] = enemy["pos"].angle_to_point(player["pos"])
+		enemy["attack_target"] = attack_target
+		enemy["attack_target_is_decoy"] = enemy["decoy_focus"] and quantum_active
+		enemy["angle"] = enemy["pos"].angle_to_point(attack_target)
 
 
 func _sound_response_count() -> int:
@@ -721,8 +770,8 @@ func _advance_search_target(enemy: Dictionary) -> void:
 		enemy["state"] = "patrol"
 		enemy["sound_response"] = false
 		return
-	var phase := float(enemy["id"]) * 1.73 + float(enemy["search_index"]) * TAU / 4.0
-	var radius := 30.0 + float((enemy["id"] + enemy["search_index"]) % 2) * 22.0
+	var phase: float = float(enemy["id"]) * 1.73 + float(enemy["search_index"]) * TAU / 4.0
+	var radius: float = 30.0 + float((enemy["id"] + enemy["search_index"]) % 2) * 22.0
 	var candidate: Vector2 = enemy["search_origin"] + Vector2.RIGHT.rotated(phase) * radius
 	enemy["target"] = candidate if _can_occupy(candidate, enemy["radius"]) else enemy["search_origin"]
 	enemy["timer"] = 1.05
@@ -733,6 +782,20 @@ func _update_enemy_attack(enemy: Dictionary, delta: float) -> void:
 	if enemy["attack_timer"] > 0.0:
 		return
 	var attack_target: Vector2 = enemy["attack_target"]
+	var attack_is_decoy: bool = enemy["attack_target_is_decoy"]
+	if attack_is_decoy:
+		var decoy_hit: bool = quantum_active and quantum_anchor.distance_to(attack_target) <= 35.0 and enemy["pos"].distance_to(attack_target) <= 92.0
+		enemy["attack_cooldown"] = 1.65
+		if decoy_hit:
+			_collapse_quantum_decoy()
+			_set_message("量子诱饵吸引了攻击并消散；本体未受伤。")
+		else:
+			enemy["state"] = "hunt"
+			enemy["target"] = quantum_anchor
+			enemy["decoy_focus"] = quantum_active
+			enemy["timer"] = 2.2
+		enemy["attack_target_is_decoy"] = false
+		return
 	var hit:bool = player["pos"].distance_to(attack_target) <= 35.0 and enemy["pos"].distance_to(attack_target) <= 92.0
 	enemy["attack_cooldown"] = 1.65
 	enemy["sound_response"] = false
@@ -759,9 +822,9 @@ func _update_enemy_attack(enemy: Dictionary, delta: float) -> void:
 
 func _nearest_sound(position: Vector2) -> Dictionary:
 	var nearest: Dictionary = {}
-	var nearest_distance := INF
+	var nearest_distance: float = INF
 	for sound in noises:
-		var distance := position.distance_to(sound["pos"])
+		var distance: float = position.distance_to(sound["pos"])
 		if sound["life"] > 0.0 and distance < sound["radius"] and distance < nearest_distance:
 			if _line_of_sight(position, sound["pos"]) or distance < sound["radius"] * 0.55:
 				nearest = sound
@@ -795,7 +858,7 @@ func _update_pulses(delta: float) -> void:
 			var distance: float = pulse["pos"].distance_to(enemy["pos"])
 			if distance <= pulse["radius"] and distance >= pulse["previous_radius"] - 16.0:
 				hit[enemy["id"]] = true
-				var reveal_time := maxf(0.5, 1.1 - 0.1 * (current_stage - 1) - 0.07 * current_loop)
+				var reveal_time: float = maxf(0.5, 1.1 - 0.1 * (current_stage - 1) - 0.07 * current_loop)
 				enemy["reveal"] = maxf(enemy["reveal"], reveal_time)
 		if pulse["life"] <= 0.0:
 			pulses.remove_at(pulse_index)
@@ -855,10 +918,10 @@ func _finish_run(victory: bool) -> void:
 func _move_actor(actor: Dictionary, motion: Vector2) -> void:
 	var radius: float = actor["radius"]
 	var current: Vector2 = actor["pos"]
-	var next_x := Vector2(clampf(current.x + motion.x, 43.0 + radius, WORLD_SIZE.x - 43.0 - radius), current.y)
+	var next_x: Vector2 = Vector2(clampf(current.x + motion.x, 43.0 + radius, WORLD_SIZE.x - 43.0 - radius), current.y)
 	if _can_occupy(next_x, radius):
 		current.x = next_x.x
-	var next_y := Vector2(current.x, clampf(current.y + motion.y, 43.0 + radius, WORLD_SIZE.y - 43.0 - radius))
+	var next_y: Vector2 = Vector2(current.x, clampf(current.y + motion.y, 43.0 + radius, WORLD_SIZE.y - 43.0 - radius))
 	if _can_occupy(next_y, radius):
 		current.y = next_y.y
 	actor["pos"] = current
@@ -876,7 +939,7 @@ func _can_occupy(position: Vector2, radius: float) -> bool:
 
 
 func _circle_hits_rect(position: Vector2, radius: float, rect: Rect2) -> bool:
-	var closest := Vector2(
+	var closest: Vector2 = Vector2(
 		clampf(position.x, rect.position.x, rect.end.x),
 		clampf(position.y, rect.position.y, rect.end.y)
 	)
@@ -884,10 +947,10 @@ func _circle_hits_rect(position: Vector2, radius: float, rect: Rect2) -> bool:
 
 
 func _line_of_sight(start: Vector2, finish: Vector2) -> bool:
-	var distance := start.distance_to(finish)
-	var steps := maxi(1, ceili(distance / 8.0))
+	var distance: float = start.distance_to(finish)
+	var steps: int = maxi(1, ceili(distance / 8.0))
 	for step in range(1, steps):
-		var position := start.lerp(finish, float(step) / float(steps))
+		var position: Vector2 = start.lerp(finish, float(step) / float(steps))
 		for wall in level_walls:
 			if wall.has_point(position):
 				return false
@@ -896,7 +959,7 @@ func _line_of_sight(start: Vector2, finish: Vector2) -> bool:
 
 func _can_see(enemy: Dictionary, target: Vector2, distance_limit: float, view_angle := 0.86) -> bool:
 	var offset: Vector2 = target - enemy["pos"]
-	var distance := offset.length()
+	var distance: float = offset.length()
 	if distance > distance_limit or not _line_of_sight(enemy["pos"], target):
 		return false
 	if distance < 58.0:
@@ -912,7 +975,7 @@ func _any_hunter() -> bool:
 
 
 func _collected_count() -> int:
-	var count := 0
+	var count: int = 0
 	for crystal in crystals:
 		if crystal["collected"]:
 			count += 1
@@ -939,7 +1002,7 @@ func _begin_level_up() -> void:
 	level_up_pending = true
 	paused = true
 	_show_panel("信号进化 · Lv.%d" % player_level, "选择一项进化，继续深入虚空。")
-	var choices := [
+	var choices: Array[Dictionary] = [
 		{"id": "movement", "label": "相位加速 · 移动速度 +10%"},
 		{"id": "fire_rate", "label": "脉冲压缩 · 攻击间隔 -15%"},
 		{"id": "range", "label": "回响延展 · 子弹射程 +20%"},
@@ -1041,7 +1104,7 @@ func _new_label(text: String, size: int, color: Color) -> Label:
 
 func _show_menu() -> void:
 	shop_return_screen = "menu"
-	var loop_text := " · 虚空轮回 %d" % current_loop if current_loop > 0 else ""
+	var loop_text: String = " · 虚空轮回 %d" % current_loop if current_loop > 0 else ""
 	_show_panel("ECHOES OF THE VOID", "第 %02d 区%s\\n总分 %d · 共鸣币 %d · 最佳 %.1f 秒" % [
 		current_stage,
 		loop_text,
@@ -1050,9 +1113,9 @@ func _show_menu() -> void:
 		GameState.best_time_seconds,
 	])
 	panel.custom_minimum_size = Vector2(520, 470)
-	var stage_names := ["第一关", "第二关", "第三关"]
+	var stage_names: Array[String] = ["第一关", "第二关", "第三关"]
 	for stage in range(1, GameState.MAX_STAGE + 1):
-		var unlocked := stage <= GameState.unlocked_stage
+		var unlocked: bool = stage <= GameState.unlocked_stage
 		var stage_button := Button.new()
 		stage_button.text = stage_names[stage - 1] + ("" if unlocked else " · 锁定")
 		stage_button.custom_minimum_size = Vector2(0, 38)
@@ -1090,7 +1153,7 @@ func _show_pause() -> void:
 
 func _show_settings() -> void:
 	_show_panel("设置", "音量、画面和手柄灵敏度会自动保存。")
-	var volume_label := _new_label("主音量  %d%%" % int(float(GameState.settings["master_volume"]) * 100.0), 13, Color(0.87, 0.91, 0.97))
+	var volume_label: Label = _new_label("主音量  %d%%" % int(float(GameState.settings["master_volume"]) * 100.0), 13, Color(0.87, 0.91, 0.97))
 	panel.get_child(0).add_child(volume_label)
 	var volume_slider := HSlider.new()
 	volume_slider.min_value = 0.0
@@ -1111,7 +1174,7 @@ func _show_settings() -> void:
 		GameState.save_progress()
 	)
 	panel.get_child(0).add_child(shake_toggle)
-	var sensitivity_label := _new_label("手柄瞄准灵敏度  %.1fx" % float(GameState.settings["gamepad_sensitivity"]), 13, Color(0.87, 0.91, 0.97))
+	var sensitivity_label: Label = _new_label("手柄瞄准灵敏度  %.1fx" % float(GameState.settings["gamepad_sensitivity"]), 13, Color(0.87, 0.91, 0.97))
 	panel.get_child(0).add_child(sensitivity_label)
 	var sensitivity_slider := HSlider.new()
 	sensitivity_slider.min_value = 0.5
@@ -1140,9 +1203,9 @@ func _return_from_settings() -> void:
 func _show_ending() -> void:
 	shop_return_screen = "ending"
 	if ending == "win":
-		var next_stage := int(stage_result.get("next_stage", GameState.current_stage))
-		var next_loop := int(stage_result.get("next_loop", GameState.loop_count))
-		var next_label := "开启虚空轮回 %d+" % next_loop if current_stage == GameState.MAX_STAGE else "进入第 %02d 区" % next_stage
+		var next_stage: int = int(stage_result.get("next_stage", GameState.current_stage))
+		var next_loop: int = int(stage_result.get("next_loop", GameState.loop_count))
+		var next_label: String = "开启虚空轮回 %d+" % next_loop if current_stage == GameState.MAX_STAGE else "进入第 %02d 区" % next_stage
 		_show_panel(
 			"区域 %02d 清除 · %s 级" % [current_stage, stage_result.get("rank", "C")],
 			"得分 %d · 获得 %d 枚共鸣币\\n总分 %d · 最佳时间 %.1f 秒\\n猎手击倒 %d · 回响命中 %d" % [
@@ -1171,18 +1234,18 @@ func _show_ending() -> void:
 
 func _show_shop() -> void:
 	_show_panel("共鸣工坊", "共鸣币：%d · 每项升级最多两级" % GameState.resonance_tokens)
-	var options := [
+	var options: Array = [
 		["vitality", "稳态外壳", "最大信号 +1", 2],
 		["temporal", "记忆扩容", "回溯时长 +1 秒", 2],
 		["sonar", "聚焦声纹", "声波冷却 -0.3 秒", 2],
 	]
 	for option in options:
 		var upgrade_id: String = option[0]
-		var level := int(GameState.upgrades.get(upgrade_id, 0))
-		var row_label := _new_label("%s  Lv.%d/%d  ·  %s" % [option[1], level, option[3], option[2]], 13, Color(0.87, 0.91, 0.97))
+		var level: int = int(GameState.upgrades.get(upgrade_id, 0))
+		var row_label: Label = _new_label("%s  Lv.%d/%d  ·  %s" % [option[1], level, option[3], option[2]], 13, Color(0.87, 0.91, 0.97))
 		panel.get_child(0).add_child(row_label)
 		var cost := GameState.upgrade_cost(upgrade_id)
-		var button_text := "已满级" if cost < 0 else "购买升级 · %d 共鸣币" % cost
+		var button_text: String = "已满级" if cost < 0 else "购买升级 · %d 共鸣币" % cost
 		var button := Button.new()
 		button.text = button_text
 		button.custom_minimum_size = Vector2(0, 34)
@@ -1266,6 +1329,7 @@ func _start_mission() -> void:
 	paused = false
 	overlay.visible = false
 	_overlay_open = false
+	_update_player_status_ui()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	AudioManager.play("quantum")
 	queue_redraw()
@@ -1300,7 +1364,7 @@ func _quit_game() -> void:
 
 
 func _update_hud() -> void:
-	var health := ""
+	var health: String = ""
 	for index in range(player["max_hp"]):
 		health += "◆ " if index < player["hp"] else "◇ "
 	health_label.text = "SIGNAL  " + health
@@ -1315,6 +1379,21 @@ func _update_hud() -> void:
 	rewind_label.add_theme_color_override("font_color", PURPLE if not rewind_frames.is_empty() else Color(0.65, 0.71, 0.79))
 	sonar_label.add_theme_color_override("font_color", Color(0.5, 0.56, 0.64) if sonar_cooldown > 0.0 else CYAN)
 	quantum_label.add_theme_color_override("font_color", PURPLE if quantum_active else CYAN)
+	_update_player_status_ui()
+
+
+func _update_player_status_ui() -> void:
+	health_bar.max_value = float(player["max_hp"])
+	health_bar.value = float(player["hp"])
+	if quantum_active:
+		state_label.text = "状态：量子态"
+		state_label.add_theme_color_override("font_color", Color(0.35, 0.72, 1.0))
+	elif alert_level > 0.28 or _any_hunter():
+		state_label.text = "状态：已发现"
+		state_label.add_theme_color_override("font_color", RED)
+	else:
+		state_label.text = "状态：潜行中"
+		state_label.add_theme_color_override("font_color", Color(0.65, 0.68, 0.72))
 
 
 func _draw() -> void:
@@ -1329,15 +1408,15 @@ func _draw() -> void:
 		draw_rect(wall.grow(3.0), Color(0.0, 0.0, 0.0, 0.2))
 		draw_rect(wall, Color(0.09, 0.14, 0.19))
 		draw_rect(wall, Color(0.42, 0.58, 0.64, 0.34), false, 1.0)
-		var marker := Rect2(wall.position + Vector2(6, 8), Vector2(2, maxf(6.0, wall.size.y - 16))) if wall.size.x < wall.size.y else Rect2(wall.position + Vector2(8, 6), Vector2(maxf(6.0, wall.size.x - 16), 2))
+		var marker: Rect2 = Rect2(wall.position + Vector2(6, 8), Vector2(2, maxf(6.0, wall.size.y - 16))) if wall.size.x < wall.size.y else Rect2(wall.position + Vector2(8, 6), Vector2(maxf(6.0, wall.size.x - 16), 2))
 		draw_rect(marker, Color(0.49, 0.91, 0.88, 0.18))
 
 	_draw_exit()
 	for index in range(crystals.size()):
 		_draw_crystal(crystals[index], index)
 	for noise in noises:
-		var fade := clampf(noise["life"] * 0.1, 0.0, 0.18)
-		var color := Color(0.49, 0.91, 0.88, fade) if noise["kind"] == "sonar" else Color(0.66, 0.58, 1.0, fade)
+		var fade: float = clampf(noise["life"] * 0.1, 0.0, 0.18)
+		var color: Color = Color(0.49, 0.91, 0.88, fade) if noise["kind"] == "sonar" else Color(0.66, 0.58, 1.0, fade)
 		draw_arc(noise["pos"], noise["radius"] * 0.12 + 15.0, 0.0, TAU, 48, color, 1.0)
 	for pulse in pulses:
 		var fade: float = maxf(0.0, pulse["life"] / 0.68)
@@ -1368,7 +1447,7 @@ func _draw_crystal(crystal: Dictionary, index: int) -> void:
 	if crystal["collected"]:
 		return
 	var position: Vector2 = crystal["pos"]
-	var radius := 10.0 + sin(elapsed * 3.0 + index) * 1.0
+	var radius: float = 10.0 + sin(elapsed * 3.0 + index) * 1.0
 	var points := PackedVector2Array([
 		position + Vector2(0, -radius),
 		position + Vector2(radius * 0.78, -2),
@@ -1383,9 +1462,9 @@ func _draw_crystal(crystal: Dictionary, index: int) -> void:
 
 
 func _draw_exit() -> void:
-	var open := _collected_count() == crystals.size()
-	var color := PURPLE if open else Color(0.4, 0.47, 0.57)
-	var radius := 23.0 + sin(elapsed * 2.0) * 2.0
+	var open: bool = _collected_count() == crystals.size()
+	var color: Color = PURPLE if open else Color(0.4, 0.47, 0.57)
+	var radius: float = 23.0 + sin(elapsed * 2.0) * 2.0
 	draw_arc(exit_position, radius, 0.0, TAU, 48, color, 2.0)
 	draw_arc(exit_position, 31.0, 0.0, TAU, 48, Color(color, 0.45), 1.0)
 	draw_circle(exit_position, 11.0, Color(color, 0.2))
@@ -1401,7 +1480,7 @@ func _draw_enemy(enemy: Dictionary) -> void:
 		return
 	var preparing_attack: bool = enemy["state"] == "windup"
 	var aware: bool = enemy["state"] in ["hunt", "investigate", "windup"]
-	var color := Color(1.0, 0.24, 0.28) if preparing_attack else Color(1.0, 0.44, 0.54) if aware else Color(0.7, 0.43, 0.56)
+	var color: Color = Color(1.0, 0.24, 0.28) if preparing_attack else Color(1.0, 0.44, 0.54) if aware else Color(0.7, 0.43, 0.56)
 	var cone := PackedVector2Array([position])
 	for index in range(13):
 		var angle: float = enemy["angle"] - 0.36 + float(index) * 0.72 / 12.0
@@ -1411,11 +1490,11 @@ func _draw_enemy(enemy: Dictionary) -> void:
 	_draw_ship(position, enemy["angle"], color, 1.0)
 	if preparing_attack:
 		var attack_target: Vector2 = enemy["attack_target"]
-		var warning_alpha := 0.55 + sin(elapsed * 24.0) * 0.25
+		var warning_alpha: float = 0.55 + sin(elapsed * 24.0) * 0.25
 		draw_line(position, attack_target, Color(RED, warning_alpha), 2.0)
 		draw_arc(attack_target, 35.0, 0.0, TAU, 36, Color(RED, warning_alpha), 2.0)
 	if aware:
-		var state_label := "蓄力攻击" if preparing_attack else "追踪中" if enemy["state"] == "hunt" else "调查中"
+		var state_label: String = "蓄力攻击" if preparing_attack else "追踪中" if enemy["state"] == "hunt" else "调查中"
 		draw_string(ThemeDB.fallback_font, position + Vector2(-29, -21), state_label, HORIZONTAL_ALIGNMENT_CENTER, 58, 9, Color(1.0, 0.62, 0.68))
 
 
@@ -1431,7 +1510,7 @@ func _draw_quantum() -> void:
 func _draw_echo() -> void:
 	if echo.is_empty():
 		return
-	var color := Color(CYAN, 0.42 + sin(elapsed * 16.0) * 0.08)
+	var color: Color = Color(CYAN, 0.42 + sin(elapsed * 16.0) * 0.08)
 	_draw_ship(echo["pos"], echo["angle"], color, 1.0)
 	draw_arc(echo["pos"], 19.0, 0.0, TAU, 32, Color(CYAN, 0.32), 1.0)
 

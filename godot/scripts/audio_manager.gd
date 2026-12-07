@@ -35,7 +35,7 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	var volume := float(GameState.settings.get("master_volume", 0.72))
+	var volume: float = float(GameState.settings.get("master_volume", 0.72))
 	_ambient_player.volume_db = linear_to_db(volume * 0.24) if volume > 0.001 else -80.0
 
 
@@ -43,7 +43,7 @@ func play(sound_name: String) -> void:
 	if not _streams.has(sound_name):
 		push_warning("Unknown procedural sound: %s" % sound_name)
 		return
-	var volume := float(GameState.settings.get("master_volume", 0.72))
+	var volume: float = float(GameState.settings.get("master_volume", 0.72))
 	if volume <= 0.001:
 		return
 	var player := _players[_next_player]
@@ -55,18 +55,18 @@ func play(sound_name: String) -> void:
 
 
 func _make_tone(preset: Array, looping := false) -> AudioStreamWAV:
-	var start_frequency := float(preset[0])
-	var end_frequency := float(preset[1])
-	var duration := float(preset[2])
-	var amplitude := float(preset[3])
-	var frame_count := int(SAMPLE_RATE * duration)
-	var data := PackedByteArray()
+	var start_frequency: float = float(preset[0])
+	var end_frequency: float = float(preset[1])
+	var duration: float = float(preset[2])
+	var amplitude: float = float(preset[3])
+	var frame_count: int = int(SAMPLE_RATE * duration)
+	var data: PackedByteArray = PackedByteArray()
 	data.resize(frame_count * 2)
 	for frame in range(frame_count):
-		var progress := float(frame) / float(frame_count)
-		var frequency := start_frequency if looping else lerpf(start_frequency, end_frequency, progress)
-		var envelope := 1.0 if looping else pow(1.0 - progress, 2.2)
-		var sample := int(sin(TAU * frequency * float(frame) / SAMPLE_RATE) * envelope * amplitude * 32767.0)
+		var progress: float = float(frame) / float(frame_count)
+		var frequency: float = start_frequency if looping else lerpf(start_frequency, end_frequency, progress)
+		var envelope: float = 1.0 if looping else pow(1.0 - progress, 2.2)
+		var sample: int = int(sin(TAU * frequency * float(frame) / SAMPLE_RATE) * envelope * amplitude * 32767.0)
 		data.encode_s16(frame * 2, sample)
 	var stream := AudioStreamWAV.new()
 	stream.format = AudioStreamWAV.FORMAT_16_BITS

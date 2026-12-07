@@ -139,13 +139,13 @@ func _aim_position() -> Vector2:
 	var aim_stick := Vector2.ZERO
 	var pads := Input.get_connected_joypads()
 	if not pads.is_empty():
-		var pad := pads[0]
+		var pad = pads[0]
 		aim_stick = Vector2(
 			Input.get_joy_axis(pad, JOY_AXIS_RIGHT_X),
 			Input.get_joy_axis(pad, JOY_AXIS_RIGHT_Y)
 		)
 	if aim_stick.length() > 0.23:
-		var sensitivity := float(GameState.settings.get("gamepad_sensitivity", 1.0))
+		var sensitivity: float = float(GameState.settings.get("gamepad_sensitivity", 1.0))
 		return player["pos"] + aim_stick.normalized() * 360.0 * sensitivity
 	return host.get_global_mouse_position()
 
@@ -259,7 +259,7 @@ func record_history(delta: float) -> void:
 	while history_clock >= HISTORY_STEP:
 		history_clock -= HISTORY_STEP
 		history.append(_snapshot())
-		var history_limit := 151 + int(GameState.upgrades.get("temporal", 0)) * 30
+		var history_limit: int = 151 + int(GameState.upgrades.get("temporal", 0)) * 30
 		if history.size() > history_limit:
 			history.pop_front()
 
@@ -286,13 +286,13 @@ func update_echo(delta: float) -> void:
 
 
 func _echo_shot(frame: Dictionary) -> void:
-	var direction := Vector2.RIGHT.rotated(frame["angle"])
+	var direction: Vector2 = Vector2.RIGHT.rotated(frame["angle"])
 	for enemy in enemies:
 		if enemy["hp"] <= 0:
 			continue
 		var offset: Vector2 = enemy["pos"] - frame["pos"]
-		var along := offset.dot(direction)
-		var across := absf(offset.cross(direction))
+		var along: float = offset.dot(direction)
+		var across: float = absf(offset.cross(direction))
 		if along > 0.0 and along < 440.0 and across < 23.0:
 			if host.call("_line_of_sight", frame["pos"], enemy["pos"]):
 				host.call("_damage_enemy", enemy, 1, "echo")

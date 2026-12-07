@@ -90,7 +90,7 @@ func make_enemy(enemy_id: int, position: Vector2, patrol: Array) -> Dictionary:
 
 func nearest_alarm_node(max_distance: float) -> Dictionary:
 	var nearest: Dictionary = {}
-	var nearest_distance := max_distance
+	var nearest_distance: float = max_distance
 	for node in alarm_nodes:
 		if node["disabled"]:
 			continue
@@ -130,9 +130,9 @@ func update(delta: float) -> void:
 			_update_attack(enemy, delta)
 			continue
 
-		var alert_boost := 1.0 + alert_level * 0.12
-		var vision_range := 315.0 * difficulty_scale * alert_boost
-		var view_angle := minf(1.22, 0.86 * difficulty_scale * alert_boost)
+		var alert_boost: float = 1.0 + alert_level * 0.12
+		var vision_range: float = 315.0 * difficulty_scale * alert_boost
+		var view_angle: float = minf(1.22, 0.86 * difficulty_scale * alert_boost)
 		var player_visible: bool = host.call("_can_see", enemy, player["pos"], vision_range, view_angle)
 		var anchor_visible: bool = quantum_active and host.call("_can_see", enemy, quantum_anchor, vision_range, view_angle)
 		if quantum_active and (player_visible or anchor_visible):
@@ -158,7 +158,7 @@ func update(delta: float) -> void:
 			enemy["suspicion"] = maxf(0.0, enemy["suspicion"] - delta * 0.55)
 
 		if enemy["state"] != "hunt":
-			var sound := _nearest_sound(enemy["pos"])
+			var sound: Dictionary = _nearest_sound(enemy["pos"])
 			if not sound.is_empty() and sound["id"] != enemy["heard_noise_id"]:
 				enemy["heard_noise_id"] = sound["id"]
 				enemy["state"] = "investigate"
@@ -174,7 +174,7 @@ func update(delta: float) -> void:
 
 func _update_enemy_state(enemy: Dictionary, delta: float, player_visible: bool) -> void:
 	var target: Vector2 = enemy["target"]
-	var speed := 49.0 * difficulty_scale * (1.0 + alert_level * 0.12)
+	var speed: float = 49.0 * difficulty_scale * (1.0 + alert_level * 0.12)
 	match enemy["state"]:
 		"hunt":
 			enemy["timer"] -= delta
@@ -228,8 +228,8 @@ func _advance_search_target(enemy: Dictionary) -> void:
 	if enemy["search_index"] >= 4:
 		enemy["state"] = "patrol"
 		return
-	var phase := float(enemy["id"]) * 1.73 + float(enemy["search_index"]) * TAU / 4.0
-	var radius := 30.0 + float((enemy["id"] + enemy["search_index"]) % 2) * 22.0
+	var phase: float = float(enemy["id"]) * 1.73 + float(enemy["search_index"]) * TAU / 4.0
+	var radius: float = 30.0 + float((enemy["id"] + enemy["search_index"]) % 2) * 22.0
 	var candidate: Vector2 = enemy["search_origin"] + Vector2.RIGHT.rotated(phase) * radius
 	enemy["target"] = candidate if host.call("_can_occupy", candidate, enemy["radius"]) else enemy["search_origin"]
 	enemy["timer"] = 1.05
@@ -265,9 +265,9 @@ func _update_attack(enemy: Dictionary, delta: float) -> void:
 
 func _nearest_sound(position: Vector2) -> Dictionary:
 	var nearest: Dictionary = {}
-	var nearest_distance := INF
+	var nearest_distance: float = INF
 	for sound in noises:
-		var distance := position.distance_to(sound["pos"])
+		var distance: float = position.distance_to(sound["pos"])
 		if sound["life"] > 0.0 and distance < sound["radius"] and distance < nearest_distance:
 			if host.call("_line_of_sight", position, sound["pos"]) or distance < sound["radius"] * 0.55:
 				nearest = sound
