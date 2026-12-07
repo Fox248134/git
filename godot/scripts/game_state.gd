@@ -22,6 +22,11 @@ var total_score := 0
 var resonance_tokens := 0
 var achievements: Dictionary = {}
 var upgrades: Dictionary = {"vitality": 0, "temporal": 0, "sonar": 0}
+var tactical_skills: Dictionary = {
+	"quantum_blast": false,
+	"rewind_decoy": false,
+	"void_step": false,
+}
 
 
 func _ready() -> void:
@@ -51,6 +56,9 @@ func load_progress() -> void:
 	var stored_upgrades: Dictionary = config.get_value("progress", "upgrades", {})
 	for key in upgrades:
 		upgrades[key] = clampi(int(stored_upgrades.get(key, 0)), 0, UPGRADE_LIMITS[key])
+	var stored_tactical_skills: Dictionary = config.get_value("progress", "tactical_skills", {})
+	for key in tactical_skills:
+		tactical_skills[key] = bool(stored_tactical_skills.get(key, false))
 
 
 func save_progress() -> Error:
@@ -66,11 +74,25 @@ func save_progress() -> Error:
 	config.set_value("progress", "total_score", total_score)
 	config.set_value("progress", "resonance_tokens", resonance_tokens)
 	config.set_value("progress", "upgrades", upgrades)
+	config.set_value("progress", "tactical_skills", tactical_skills)
 	config.set_value("achievements", "unlocked", achievements)
 	var error := config.save(SAVE_PATH)
 	if error != OK:
 		push_error("Could not save game data (%s)." % error_string(error))
 	return error
+
+
+func unlock_tactical_skill(skill_id: String) -> bool:
+	if not tactical_skills.has(skill_id):
+		push_error("Unknown tactical skill: %s" % skill_id)
+		return false
+	var was_unlocked: bool = bool(tactical_skills[skill_id])
+	tactical_skills[skill_id] = true
+	var save_error: Error = save_progress()
+	if save_error != OK:
+		tactical_skills[skill_id] = was_unlocked
+		return false
+	return true
 
 
 func record_stage(

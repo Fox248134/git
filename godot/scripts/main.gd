@@ -19,9 +19,15 @@ const CYAN := Color(0.49, 0.91, 0.88)
 const PURPLE := Color(0.66, 0.58, 1.0)
 const RED := Color(0.96, 0.43, 0.53)
 const TAU := PI * 2.0
-const QUANTUM_DECOY_DURATION := 3.0
-const EXPERIENCE_PER_KILL := 25
-const BASE_EXPERIENCE_TO_LEVEL := 100
+const QUANTUM_DECOY_DURATION := 2.5
+const QUANTUM_BLAST_RADIUS := 175.0
+const QUANTUM_BLAST_STUN_DURATION := 1.5
+const REWIND_DURATION := 3.0
+const REWIND_COOLDOWN_DURATION := 15.0
+const REWIND_VOID_STUN_DURATION := 1.0
+const REWIND_DECOY_DURATION := 2.5
+const VOID_STEP_CHARGE_DURATION := 3.0
+const VOID_STEP_BOOST_DURATION := 3.0
 const MAX_SOUND_RESPONDERS := 2
 const ENEMY_ATTACK_WINDUP := 0.72
 const EnemyLogic = preload("res://scripts/enemy.gd")
@@ -42,24 +48,21 @@ var echo: Dictionary = {}
 var exit_position := Vector2(1110, 112)
 var quantum_anchor := Vector2.ZERO
 var quantum_active := false
+var quantum_static := false
 var quantum_lifetime := 0.0
 var quantum_cooldown := 0.0
 var sonar_cooldown := 0.0
+var rewind_cooldown := 0.0
+var void_step_stationary_time := 0.0
+var void_step_ready := false
+var void_step_active_time := 0.0
 var history_clock := 0.0
-var rewind_clock := 0.0
 var footsteps_clock := 0.0
 var elapsed := 0.0
 var alert_level := 0.0
 var noise_sequence := 0
 var run_echo_hits := 0
 var run_kills := 0
-var player_level := 1
-var experience := 0
-var experience_to_next := BASE_EXPERIENCE_TO_LEVEL
-var movement_speed_multiplier := 1.0
-var fire_interval_multiplier := 1.0
-var bullet_range_multiplier := 1.0
-var level_up_pending := false
 var split_used := false
 var current_stage := 1
 var current_loop := 0
@@ -79,7 +82,11 @@ var panel: PanelContainer
 var health_label: Label
 @onready var health_bar: ProgressBar = $CanvasLayer/Control/HealthBar
 @onready var state_label: Label = $CanvasLayer/Control/StateLabel
-var experience_label: Label
+@onready var skill_ui_layer: CanvasLayer = $CanvasLayer
+@onready var skill_select_panel: Control = $CanvasLayer/SkillSelectPanel
+@onready var skill_button_1: Button = $CanvasLayer/SkillSelectPanel/VBoxContainer/SkillBtn1
+@onready var skill_button_2: Button = $CanvasLayer/SkillSelectPanel/VBoxContainer/SkillBtn2
+@onready var skill_button_3: Button = $CanvasLayer/SkillSelectPanel/VBoxContainer/SkillBtn3
 var objective_label: Label
 var alert_label: Label
 var status_label: Label
@@ -90,9 +97,11 @@ var enemy_logic: Object
 var player_logic: Object
 var ui_logic: Object
 var _overlay_open := false
+var skill_select_overlay_was_visible := false
 
 
 func _ready() -> void:
+	get_tree().paused = false
 	enemy_logic = EnemyLogic.new()
 	enemy_logic.call("setup", self)
 	player_logic = PlayerLogic.new()
@@ -100,6 +109,19 @@ func _ready() -> void:
 	ui_logic = UILogic.new()
 	ui_logic.call("setup", self)
 	_setup_input()
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	skill_ui_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	skill_select_panel.visible = false
+	skill_button_1.text = "量子爆震"
+	skill_button_2.text = "回溯诱饵"
+	skill_button_3.text = "虚空步"
+	_prepare_skill_select_tree(skill_select_panel)
+	skill_button_1.mouse_filter = Control.MOUSE_FILTER_STOP
+	skill_button_2.mouse_filter = Control.MOUSE_FILTER_STOP
+	skill_button_3.mouse_filter = Control.MOUSE_FILTER_STOP
+	_connect_skill_button(skill_button_1, _on_skill_button_1_pressed)
+	_connect_skill_button(skill_button_2, _on_skill_button_2_pressed)
+	_connect_skill_button(skill_button_3, _on_skill_button_3_pressed)
 	_new_mission()
 	_build_ui()
 	_show_menu()
@@ -118,6 +140,7 @@ func _physics_process(raw_delta: float) -> void:
 	message_time = maxf(0.0, message_time - delta)
 	sonar_cooldown = maxf(0.0, sonar_cooldown - delta)
 	quantum_cooldown = maxf(0.0, quantum_cooldown - delta)
+	rewind_cooldown = maxf(0.0, rewind_cooldown - delta)
 	player["shoot_cooldown"] = maxf(0.0, player["shoot_cooldown"] - delta)
 	player["invulnerable"] = maxf(0.0, player["invulnerable"] - delta)
 	player["stun"] = maxf(0.0, player["stun"] - delta)
@@ -125,12 +148,6 @@ func _physics_process(raw_delta: float) -> void:
 	_tick_noises(delta)
 
 	if _update_rewind(delta):
-		_update_quantum(delta)
-		_update_alarm_nodes(delta)
-		_update_enemies(delta)
-		_update_echo(delta)
-		_update_bullets(delta)
-		_update_pulses(delta)
 		queue_redraw()
 		_update_hud()
 		return
@@ -149,6 +166,13 @@ func _physics_process(raw_delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("skill_select_test") and not event.is_echo():
+		if skill_select_panel.visible:
+			_close_skill_select_panel()
+		else:
+			_open_skill_select_panel()
+		get_viewport().set_input_as_handled()
+		return
 	if not active:
 		return
 	if event.is_action_pressed("pause") and not event.is_echo():
@@ -182,6 +206,7 @@ func _setup_input() -> void:
 	_bind_key("move_right", KEY_D)
 	_bind_key("move_right", KEY_RIGHT)
 	_bind_key("ability_rewind", KEY_R)
+	_bind_key("skill_select_test", KEY_T)
 	_bind_key("ability_sonar", KEY_E)
 	_bind_key("ability_quantum", KEY_Q)
 	_bind_key("pause", KEY_ESCAPE)
@@ -321,25 +346,22 @@ func _new_mission() -> void:
 	rewind_frames.clear()
 	echo.clear()
 	quantum_active = false
+	quantum_static = false
 	quantum_lifetime = 0.0
 	quantum_anchor = player["pos"]
 	quantum_cooldown = 0.0
 	sonar_cooldown = 0.0
+	rewind_cooldown = 0.0
+	void_step_stationary_time = 0.0
+	void_step_ready = false
+	void_step_active_time = 0.0
 	history_clock = 0.0
-	rewind_clock = 0.0
 	footsteps_clock = 0.0
 	elapsed = 0.0
 	alert_level = 0.0
 	noise_sequence = 0
 	run_echo_hits = 0
 	run_kills = 0
-	player_level = 1
-	experience = 0
-	experience_to_next = BASE_EXPERIENCE_TO_LEVEL
-	movement_speed_multiplier = 1.0
-	fire_interval_multiplier = 1.0
-	bullet_range_multiplier = 1.0
-	level_up_pending = false
 	split_used = false
 	stage_result.clear()
 	ending = ""
@@ -363,6 +385,8 @@ func _make_enemy(enemy_id: int, position: Vector2, patrol: Array) -> Dictionary:
 		"suspicion": 0.0,
 		"decoy_focus": false,
 		"decoy_grace": 0.0,
+		"decoy_investigation_timer": -1.0,
+		"decoy_ignored": false,
 		"heard_noise_id": -1,
 		"sound_response": false,
 		"search_origin": position,
@@ -381,7 +405,10 @@ func _update_player(delta: float) -> void:
 	var movement := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var aim := _aim_position()
 	if player["stun"] <= 0.0:
-		var speed: float = 225.0 * movement_speed_multiplier
+		_update_void_step(delta, movement)
+		var speed: float = 225.0
+		if void_step_active_time > 0.0:
+			speed *= 1.2
 		_move_actor(player, movement * speed * delta)
 		if movement.length_squared() > 0.001:
 			footsteps_clock -= delta
@@ -393,6 +420,28 @@ func _update_player(delta: float) -> void:
 		player["angle"] = (aim - player["pos"]).angle()
 		if Input.is_action_pressed("shoot"):
 			_fire_player(aim)
+
+
+func _update_void_step(delta: float, movement: Vector2) -> void:
+	if not bool(GameState.tactical_skills.get("void_step", false)):
+		void_step_stationary_time = 0.0
+		void_step_ready = false
+		void_step_active_time = 0.0
+		return
+	if void_step_active_time > 0.0:
+		void_step_active_time = maxf(0.0, void_step_active_time - delta)
+		return
+	var shooting: bool = Input.is_action_pressed("shoot")
+	if movement.length_squared() <= 0.001 and not shooting:
+		void_step_stationary_time += delta
+		if void_step_stationary_time >= VOID_STEP_CHARGE_DURATION:
+			void_step_ready = true
+	elif void_step_ready and not shooting:
+		void_step_active_time = VOID_STEP_BOOST_DURATION
+		void_step_ready = false
+		void_step_stationary_time = 0.0
+	else:
+		void_step_stationary_time = 0.0
 
 
 func _aim_position() -> Vector2:
@@ -411,17 +460,17 @@ func _aim_position() -> Vector2:
 
 
 func _fire_player(aim: Vector2) -> void:
-	if player["shoot_cooldown"] > 0.0:
+	if quantum_active or player["shoot_cooldown"] > 0.0:
 		return
 	var angle: float = player["pos"].angle_to_point(aim)
 	player["angle"] = angle
-	player["shoot_cooldown"] = 0.24 * fire_interval_multiplier
+	player["shoot_cooldown"] = 0.24
 	last_shot = true
 	var direction := Vector2.RIGHT.rotated(angle)
 	bullets.append({
 		"pos": player["pos"] + direction * 19.0,
 		"velocity": direction * 650.0,
-		"life": 0.68 * bullet_range_multiplier,
+		"life": 0.68,
 	})
 	_add_noise(player["pos"], 355.0 * difficulty_scale, "shot", 0.7)
 	AudioManager.play("shot")
@@ -434,6 +483,8 @@ func _update_quantum(delta: float) -> void:
 	if quantum_lifetime <= 0.0:
 		_collapse_quantum_decoy()
 		_set_message("量子诱饵的存在时间结束。")
+		return
+	if quantum_static:
 		return
 	var direction:Vector2 = player["pos"].direction_to(_aim_position())
 	var candidate:Vector2 = player["pos"] - direction * 176.0
@@ -450,7 +501,11 @@ func _toggle_quantum() -> void:
 		_set_message("量子叠加已解除。")
 	else:
 		quantum_active = true
+		quantum_static = false
 		quantum_lifetime = QUANTUM_DECOY_DURATION
+		for enemy in enemies:
+			enemy["decoy_ignored"] = false
+			enemy["decoy_investigation_timer"] = -1.0
 		split_used = true
 		_set_message("量子诱饵已建立：可吸引敌人 3 秒。")
 		AudioManager.play("quantum")
@@ -460,7 +515,9 @@ func _toggle_quantum() -> void:
 func _collapse_quantum_decoy(apply_cooldown := true) -> void:
 	if not quantum_active:
 		return
+	var collapse_position: Vector2 = quantum_anchor
 	quantum_active = false
+	quantum_static = false
 	quantum_lifetime = 0.0
 	if apply_cooldown:
 		quantum_cooldown = maxf(quantum_cooldown, 1.6)
@@ -475,7 +532,27 @@ func _collapse_quantum_decoy(apply_cooldown := true) -> void:
 		enemy["search_index"] = -1
 		enemy["timer"] = 2.0
 		enemy["attack_target_is_decoy"] = false
+	if bool(GameState.tactical_skills.get("quantum_blast", false)):
+		_apply_quantum_blast(collapse_position)
 	queue_redraw()
+
+
+func _apply_quantum_blast(center: Vector2) -> void:
+	var affected_enemy: bool = false
+	for enemy in enemies:
+		if enemy["hp"] <= 0 or enemy["pos"].distance_to(center) > QUANTUM_BLAST_RADIUS:
+			continue
+		affected_enemy = true
+		enemy["stun"] = maxf(enemy["stun"], QUANTUM_BLAST_STUN_DURATION)
+		enemy["state"] = "patrol"
+		enemy["suspicion"] = 0.0
+		enemy["decoy_focus"] = false
+		enemy["sound_response"] = false
+		enemy["attack_timer"] = 0.0
+		enemy["attack_target_is_decoy"] = false
+	if affected_enemy:
+		alert_level = 0.0
+		_set_message("量子坍缩爆震：附近猎手失明并失去目标。")
 
 
 func _start_sonar() -> void:
@@ -538,36 +615,65 @@ func _update_alarm_nodes(delta: float) -> void:
 			_set_message("共振警报已触发：猎手正赶往警报节点搜寻。")
 
 
-func _update_rewind(delta: float) -> bool:
-	if Input.is_action_pressed("ability_rewind"):
-		rewind_clock += delta
-		while rewind_clock >= HISTORY_STEP and history.size() > 1:
-			rewind_clock -= HISTORY_STEP
-			rewind_frames.append(history.pop_back())
-			var previous: Dictionary = history.back()
-			player["pos"] = previous["pos"]
-			player["angle"] = previous["angle"]
-		return true
-	if rewind_frames.is_empty():
-		rewind_clock = 0.0
+func _update_rewind(_delta: float) -> bool:
+	if not Input.is_action_just_pressed("ability_rewind"):
 		return false
-	rewind_frames.reverse()
-	if rewind_frames.size() > 3:
-		echo = {
-			"frames": rewind_frames.duplicate(true),
-			"index": 0,
-			"clock": 0.0,
-			"pos": rewind_frames[0]["pos"],
-			"angle": rewind_frames[0]["angle"],
-		}
-		_set_message("回响已生成：重演 %.1f 秒。" % (rewind_frames.size() / 30.0))
-	else:
-		_set_message("可回溯的时间不足。")
+	if rewind_cooldown > 0.0:
+		_set_message("时间回溯仍在冷却中。")
+		return false
+	var rewind_frame_count: int = int(REWIND_DURATION / HISTORY_STEP)
+	if history.size() <= rewind_frame_count:
+		_set_message("可回溯的时间不足 3 秒。")
+		return false
+
+	var abandoned_position: Vector2 = player["pos"]
 	rewind_frames.clear()
-	rewind_clock = 0.0
+	for _frame_index in range(rewind_frame_count):
+		rewind_frames.append(history.pop_back())
+	var restored_frame: Dictionary = history.back()
+	rewind_frames.reverse()
+	player["pos"] = restored_frame["pos"]
+	player["angle"] = restored_frame["angle"]
+	player["hp"] = mini(player["max_hp"], maxi(player["hp"], int(restored_frame["hp"])))
+	player["stun"] = REWIND_VOID_STUN_DURATION
+	rewind_cooldown = REWIND_COOLDOWN_DURATION
 	history_clock = 0.0
+	echo = {
+		"frames": rewind_frames.duplicate(true),
+		"index": 0,
+		"clock": 0.0,
+		"pos": rewind_frames[0]["pos"],
+		"angle": rewind_frames[0]["angle"],
+	}
+	alert_level = 0.0
+	noises.clear()
+	for enemy in enemies:
+		if enemy["hp"] <= 0:
+			continue
+		enemy["state"] = "patrol"
+		enemy["target"] = enemy["pos"]
+		enemy["timer"] = 0.0
+		enemy["suspicion"] = 0.0
+		enemy["decoy_focus"] = false
+		enemy["decoy_grace"] = 0.0
+		enemy["decoy_investigation_timer"] = -1.0
+		enemy["decoy_ignored"] = false
+		enemy["heard_noise_id"] = -1
+		enemy["sound_response"] = false
+		enemy["attack_timer"] = 0.0
+		enemy["attack_target_is_decoy"] = false
+	if bool(GameState.tactical_skills.get("rewind_decoy", false)):
+		quantum_active = true
+		quantum_static = true
+		quantum_anchor = abandoned_position
+		quantum_lifetime = REWIND_DECOY_DURATION
+		for enemy in enemies:
+			enemy["decoy_ignored"] = false
+			enemy["decoy_investigation_timer"] = -1.0
+	rewind_frames.clear()
+	_set_message("时间回溯 3 秒：恢复受损信号，敌人警戒已清除。")
 	AudioManager.play("rewind")
-	return false
+	return true
 
 
 func _record_history(delta: float) -> void:
@@ -581,7 +687,7 @@ func _record_history(delta: float) -> void:
 
 
 func _snapshot() -> Dictionary:
-	return {"pos": player["pos"], "angle": player["angle"], "shot": last_shot}
+	return {"pos": player["pos"], "angle": player["angle"], "shot": last_shot, "hp": player["hp"]}
 
 
 func _update_echo(delta: float) -> void:
@@ -653,17 +759,45 @@ func _update_enemies(delta: float) -> void:
 			continue
 
 		var alert_boost: float = 1.0 + alert_level * 0.12
-		var vision_range: float = 315.0 * difficulty_scale * alert_boost
-		var view_angle: float = minf(1.22, 0.86 * difficulty_scale * alert_boost)
+		var void_step_vision_scale: float = 0.8 if void_step_active_time > 0.0 else 1.0
+		var vision_range: float = 315.0 * difficulty_scale * alert_boost * void_step_vision_scale
+		var view_angle: float = minf(1.22, 0.86 * difficulty_scale * alert_boost) * void_step_vision_scale
 		var player_visible: bool = _can_see(enemy, player["pos"], vision_range, view_angle)
-		var decoy_visible: bool = quantum_active and _can_see(enemy, quantum_anchor, vision_range, view_angle)
+		var decoy_visible: bool = quantum_active and not enemy["decoy_ignored"] and _can_see(enemy, quantum_anchor, vision_range, view_angle)
 		if decoy_visible:
 			enemy["decoy_focus"] = true
 			enemy["state"] = "hunt"
 			enemy["target"] = quantum_anchor
 			enemy["timer"] = 2.2
 
+		var decoy_search_finished: bool = false
+		var decoy_investigating: bool = false
 		if enemy["decoy_focus"] and quantum_active:
+			if enemy["pos"].distance_to(quantum_anchor) <= 32.0:
+				decoy_investigating = true
+				if enemy["decoy_investigation_timer"] < 0.0:
+					enemy["decoy_investigation_timer"] = 1.0
+				else:
+					enemy["decoy_investigation_timer"] -= delta
+					if enemy["decoy_investigation_timer"] <= 0.0:
+						enemy["decoy_focus"] = false
+						enemy["decoy_ignored"] = true
+						enemy["decoy_grace"] = 0.0
+						enemy["state"] = "search"
+						enemy["suspicion"] = 0.0
+						enemy["search_origin"] = player["pos"]
+						enemy["search_index"] = -1
+						_advance_search_target(enemy)
+						decoy_search_finished = true
+			else:
+				enemy["decoy_investigation_timer"] = -1.0
+
+		if decoy_search_finished:
+			pass
+		elif decoy_investigating:
+			enemy["state"] = "investigate"
+			enemy["target"] = quantum_anchor
+		elif enemy["decoy_focus"] and quantum_active:
 			enemy["target"] = quantum_anchor
 		elif player_visible and enemy["decoy_grace"] <= 0.0:
 			enemy["decoy_focus"] = false
@@ -680,6 +814,9 @@ func _update_enemies(delta: float) -> void:
 				enemy["timer"] = 0.8
 		else:
 			enemy["suspicion"] = maxf(0.0, enemy["suspicion"] - delta * 0.55)
+
+		if decoy_investigating and not decoy_search_finished:
+			continue
 
 		if enemy["state"] != "hunt" and not enemy["decoy_focus"]:
 			var sound: Dictionary = _nearest_sound(enemy["pos"])
@@ -872,7 +1009,6 @@ func _damage_enemy(enemy: Dictionary, amount: int, source: String) -> void:
 	if enemy["hp"] <= 0:
 		enemy["state"] = "down"
 		run_kills += 1
-		_gain_experience(EXPERIENCE_PER_KILL)
 		if source == "echo":
 			_set_message("回响击中了目标。")
 	else:
@@ -987,53 +1123,6 @@ func _set_message(text: String) -> void:
 	message_time = 2.2
 
 
-func _gain_experience(amount: int) -> void:
-	experience += amount
-	experience_label.text = "LV.%d  EXP %d/%d" % [player_level, experience, experience_to_next]
-	_set_message("获得 %d 经验。" % amount)
-	if not level_up_pending and experience >= experience_to_next:
-		_begin_level_up()
-
-
-func _begin_level_up() -> void:
-	experience -= experience_to_next
-	player_level += 1
-	experience_to_next = BASE_EXPERIENCE_TO_LEVEL + (player_level - 1) * 25
-	level_up_pending = true
-	paused = true
-	_show_panel("信号进化 · Lv.%d" % player_level, "选择一项进化，继续深入虚空。")
-	var choices: Array[Dictionary] = [
-		{"id": "movement", "label": "相位加速 · 移动速度 +10%"},
-		{"id": "fire_rate", "label": "脉冲压缩 · 攻击间隔 -15%"},
-		{"id": "range", "label": "回响延展 · 子弹射程 +20%"},
-	]
-	choices.shuffle()
-	for choice in choices:
-		_add_panel_button(choice["label"], _choose_level_up.bind(choice["id"]))
-
-
-func _choose_level_up(upgrade_id: String) -> void:
-	match upgrade_id:
-		"movement":
-			movement_speed_multiplier *= 1.1
-		"fire_rate":
-			fire_interval_multiplier *= 0.85
-		"range":
-			bullet_range_multiplier *= 1.2
-		_:
-			push_error("Unknown level-up option: %s" % upgrade_id)
-			return
-	_set_message("进化完成：%s" % upgrade_id)
-	level_up_pending = false
-	if experience >= experience_to_next:
-		_begin_level_up()
-		return
-	paused = false
-	overlay.visible = false
-	_overlay_open = false
-	_update_hud()
-
-
 func _build_ui() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -1049,11 +1138,9 @@ func _build_ui() -> void:
 	top.offset_bottom = 58.0
 	root.add_child(top)
 	health_label = _new_label("SIGNAL  ◆ ◆ ◆", 13, CYAN)
-	experience_label = _new_label("LV.1  EXP 0/100", 13, PURPLE)
 	objective_label = _new_label("ECHOES  0 / 3", 13, Color(0.9, 0.94, 0.98))
 	alert_label = _new_label("未被发现", 13, CYAN)
 	top.add_child(health_label)
-	top.add_child(experience_label)
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(spacer)
@@ -1341,9 +1428,78 @@ func _resume_mission() -> void:
 	_overlay_open = false
 
 
-func _toggle_pause() -> void:
-	if level_up_pending:
+func _open_skill_select_panel() -> void:
+	if paused or skill_select_panel.visible:
 		return
+	paused = true
+	skill_select_overlay_was_visible = overlay.visible
+	if skill_select_overlay_was_visible:
+		overlay.visible = false
+	_prepare_skill_select_tree(skill_select_panel)
+	skill_select_panel.visible = true
+
+
+func _prepare_skill_select_tree(node: Node) -> void:
+	node.process_mode = Node.PROCESS_MODE_ALWAYS
+	var control_node: Control = node as Control
+	if control_node != null:
+		if control_node == skill_button_1 or control_node == skill_button_2 or control_node == skill_button_3:
+			control_node.mouse_filter = Control.MOUSE_FILTER_STOP
+		else:
+			control_node.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	for child in node.get_children():
+		_prepare_skill_select_tree(child)
+
+
+func _connect_skill_button(button: Button, callback: Callable) -> void:
+	for connection in button.pressed.get_connections():
+		var connected_callback: Callable = connection["callable"]
+		button.pressed.disconnect(connected_callback)
+	button.pressed.connect(callback)
+
+
+func _close_skill_select_panel() -> void:
+	skill_select_panel.visible = false
+	if skill_select_overlay_was_visible:
+		overlay.visible = true
+		skill_select_overlay_was_visible = false
+	paused = false
+	get_tree().paused = false
+
+
+func _select_tactical_skill(skill_id: String) -> void:
+	if not skill_select_panel.visible:
+		return
+	var skill_names: Dictionary = {
+		"quantum_blast": "量子爆震",
+		"rewind_decoy": "回溯诱饵",
+		"void_step": "虚空步",
+	}
+	if GameState.unlock_tactical_skill(skill_id):
+		_set_message("战术技能已永久解锁：%s。" % skill_names[skill_id])
+	else:
+		_set_message("技能保存失败；本次选择未能永久解锁。")
+	_close_skill_select_panel()
+	if active:
+		_update_hud()
+
+
+func _on_skill_button_1_pressed() -> void:
+	print("点击了技能1")
+	_select_tactical_skill("quantum_blast")
+
+
+func _on_skill_button_2_pressed() -> void:
+	print("点击了技能2")
+	_select_tactical_skill("rewind_decoy")
+
+
+func _on_skill_button_3_pressed() -> void:
+	print("点击了技能3")
+	_select_tactical_skill("void_step")
+
+
+func _toggle_pause() -> void:
 	paused = not paused
 	if paused:
 		_show_pause()
@@ -1368,7 +1524,6 @@ func _update_hud() -> void:
 	for index in range(player["max_hp"]):
 		health += "◆ " if index < player["hp"] else "◇ "
 	health_label.text = "SIGNAL  " + health
-	experience_label.text = "LV.%d  EXP %d/%d" % [player_level, experience, experience_to_next]
 	objective_label.text = "第 %02d 区 · 回响  %d / %d" % [current_stage, _collected_count(), crystals.size()]
 	alert_label.text = "猎手已警觉" if alert_level > 0.28 else "未被发现"
 	alert_label.add_theme_color_override("font_color", RED if alert_level > 0.28 else CYAN)
