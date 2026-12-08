@@ -1,6 +1,9 @@
 extends RefCounted
 
 const TAU := PI * 2.0
+const ATTACK_WINDUP := 0.32
+const ATTACK_LUNGE_DISTANCE := 128.0
+const ATTACK_HIT_RADIUS := 42.0
 
 var host: Node2D
 
@@ -184,7 +187,7 @@ func _update_enemy_state(enemy: Dictionary, delta: float, player_visible: bool) 
 				enemy["search_index"] = -1
 				_advance_search_target(enemy)
 			target = enemy["target"]
-			speed = 103.0 * difficulty_scale * (1.0 + alert_level * 0.16)
+			speed = 220.0 * difficulty_scale * (1.0 + alert_level * 0.16)
 		"investigate":
 			enemy["timer"] -= delta
 			target = enemy["target"]
@@ -218,7 +221,7 @@ func _update_enemy_state(enemy: Dictionary, delta: float, player_visible: bool) 
 
 	if enemy["state"] == "hunt" and enemy["attack_cooldown"] <= 0.0 and enemy["pos"].distance_to(player["pos"]) < 78.0:
 		enemy["state"] = "windup"
-		enemy["attack_timer"] = 1.0
+		enemy["attack_timer"] = ATTACK_WINDUP
 		enemy["attack_target"] = player["pos"]
 		enemy["angle"] = enemy["pos"].angle_to_point(player["pos"])
 
@@ -240,7 +243,12 @@ func _update_attack(enemy: Dictionary, delta: float) -> void:
 	if enemy["attack_timer"] > 0.0:
 		return
 	var attack_target: Vector2 = enemy["attack_target"]
-	var hit: bool = player["pos"].distance_to(attack_target) <= 35.0 and enemy["pos"].distance_to(attack_target) <= 92.0
+	var player_offset: Vector2 = player["pos"] - enemy["pos"]
+	if player_offset.length_squared() > 0.0:
+		enemy["angle"] = player_offset.angle()
+		host.call("_move_actor", enemy, player_offset.normalized() * minf(player_offset.length(), ATTACK_LUNGE_DISTANCE))
+	attack_target = player["pos"]
+	var hit: bool = player["pos"].distance_to(enemy["pos"]) <= ATTACK_HIT_RADIUS
 	enemy["attack_cooldown"] = 1.65
 	enemy["search_origin"] = attack_target
 	enemy["search_index"] = -1

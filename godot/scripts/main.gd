@@ -27,7 +27,9 @@ const REWIND_COOLDOWN_DURATION := 15.0
 const REWIND_VOID_STUN_DURATION := 1.0
 const REWIND_DECOY_DURATION := 2.5
 const MAX_SOUND_RESPONDERS := 2
-const ENEMY_ATTACK_WINDUP := 0.72
+const ENEMY_ATTACK_WINDUP := 0.32
+const ENEMY_ATTACK_LUNGE_DISTANCE := 128.0
+const ENEMY_ATTACK_HIT_RADIUS := 42.0
 const EnemyLogic = preload("res://scripts/enemy.gd")
 const PlayerLogic = preload("res://scripts/player.gd")
 const UILogic = preload("res://scripts/ui.gd")
@@ -829,7 +831,7 @@ func _update_enemy_state(enemy: Dictionary, delta: float, player_visible: bool) 
 			if enemy["decoy_focus"] and quantum_active:
 				enemy["target"] = quantum_anchor
 			target = enemy["target"]
-			speed = 103.0 * difficulty_scale * (1.0 + alert_level * 0.16)
+			speed = 220.0 * difficulty_scale * (1.0 + alert_level * 0.16)
 		"investigate":
 			enemy["timer"] -= delta
 			target = enemy["target"]
@@ -899,6 +901,10 @@ func _update_enemy_attack(enemy: Dictionary, delta: float) -> void:
 	var attack_target: Vector2 = enemy["attack_target"]
 	var attack_is_decoy: bool = enemy["attack_target_is_decoy"]
 	if attack_is_decoy:
+		var decoy_offset: Vector2 = attack_target - enemy["pos"]
+		if decoy_offset.length_squared() > 0.0:
+			enemy["angle"] = decoy_offset.angle()
+			_move_actor(enemy, decoy_offset.normalized() * minf(decoy_offset.length(), ENEMY_ATTACK_LUNGE_DISTANCE))
 		var decoy_hit: bool = quantum_active and quantum_anchor.distance_to(attack_target) <= 35.0 and enemy["pos"].distance_to(attack_target) <= 92.0
 		enemy["attack_cooldown"] = 1.65
 		if decoy_hit:
@@ -911,7 +917,12 @@ func _update_enemy_attack(enemy: Dictionary, delta: float) -> void:
 			enemy["timer"] = 2.2
 		enemy["attack_target_is_decoy"] = false
 		return
-	var hit:bool = player["pos"].distance_to(attack_target) <= 35.0 and enemy["pos"].distance_to(attack_target) <= 92.0
+	var player_offset: Vector2 = player["pos"] - enemy["pos"]
+	if player_offset.length_squared() > 0.0:
+		enemy["angle"] = player_offset.angle()
+		_move_actor(enemy, player_offset.normalized() * minf(player_offset.length(), ENEMY_ATTACK_LUNGE_DISTANCE))
+	attack_target = player["pos"]
+	var hit: bool = player["pos"].distance_to(enemy["pos"]) <= ENEMY_ATTACK_HIT_RADIUS
 	enemy["attack_cooldown"] = 1.65
 	enemy["sound_response"] = false
 	enemy["search_origin"] = attack_target
