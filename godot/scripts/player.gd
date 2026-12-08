@@ -1,6 +1,8 @@
 extends RefCounted
 
 const HISTORY_STEP := 1.0 / 30.0
+const VOID_STEP_CHARGE_DURATION := 3.0
+const VOID_STEP_BOOST_DURATION := 3.0
 
 var host: Node2D
 
@@ -120,8 +122,12 @@ func setup(game: Node2D) -> void:
 func update_player(delta: float) -> void:
 	var movement := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var aim := _aim_position()
+	var can_act: bool = player["stun"] <= 0.0
+	update_void_step(delta, movement if can_act else Vector2.ZERO, can_act)
 	if player["stun"] <= 0.0:
 		var speed := 225.0
+		if player["void_step_active_time"] > 0.0:
+			speed *= 1.2
 		host.call("_move_actor", player, movement * speed * delta)
 		if movement.length_squared() > 0.001:
 			footsteps_clock -= delta
@@ -133,6 +139,41 @@ func update_player(delta: float) -> void:
 		player["angle"] = (aim - player["pos"]).angle()
 		if Input.is_action_pressed("shoot"):
 			_fire_player(aim)
+
+
+func update_void_step(delta: float, movement: Vector2, can_act: bool = true) -> void:
+	if player.get("equipped_skill", "") != "void_step":
+		player["void_step_stationary_time"] = 0.0
+		player["void_step_ready"] = false
+		player["void_step_active_time"] = 0.0
+		return
+	if player["void_step_active_time"] > 0.0:
+		player["void_step_active_time"] = maxf(0.0, player["void_step_active_time"] - delta)
+		return
+	if not can_act:
+		return
+
+	var is_shooting: bool = Input.is_action_pressed("shoot")
+	if movement.length_squared() <= 0.001 and not is_shooting:
+		player["void_step_stationary_time"] += delta
+		if player["void_step_stationary_time"] >= VOID_STEP_CHARGE_DURATION:
+			player["void_step_ready"] = true
+	elif movement.length_squared() > 0.001 and bool(player["void_step_ready"]):
+		activate_void_step()
+	elif is_shooting:
+		if not bool(player["void_step_ready"]):
+			player["void_step_stationary_time"] = 0.0
+	else:
+		player["void_step_stationary_time"] = 0.0
+		player["void_step_ready"] = false
+
+
+func activate_void_step() -> void:
+	if player.get("equipped_skill", "") != "void_step" or not bool(player["void_step_ready"]):
+		return
+	player["void_step_active_time"] = VOID_STEP_BOOST_DURATION
+	player["void_step_stationary_time"] = 0.0
+	player["void_step_ready"] = false
 
 
 func _aim_position() -> Vector2:
@@ -153,6 +194,7 @@ func _aim_position() -> Vector2:
 func _fire_player(aim: Vector2) -> void:
 	if player["shoot_cooldown"] > 0.0:
 		return
+	activate_void_step()
 	var angle: float = player["pos"].angle_to_point(aim)
 	player["angle"] = angle
 	player["shoot_cooldown"] = 0.24

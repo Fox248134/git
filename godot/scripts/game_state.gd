@@ -9,6 +9,7 @@ const DEFAULT_SETTINGS := {
 const MAX_STAGE := 3
 const UPGRADE_LIMITS := {"vitality": 2, "temporal": 2, "sonar": 2}
 const UPGRADE_BASE_COSTS := {"vitality": 3, "temporal": 4, "sonar": 3}
+const TACTICAL_SKILL_IDS := ["quantum_blast", "rewind_decoy", "void_step"]
 
 var settings: Dictionary = DEFAULT_SETTINGS.duplicate(true)
 var total_runs := 0
@@ -22,11 +23,8 @@ var total_score := 0
 var resonance_tokens := 0
 var achievements: Dictionary = {}
 var upgrades: Dictionary = {"vitality": 0, "temporal": 0, "sonar": 0}
-var tactical_skills: Dictionary = {
-	"quantum_blast": false,
-	"rewind_decoy": false,
-	"void_step": false,
-}
+var unlocked_skills: Array[String] = []
+var equipped_skill := ""
 
 
 func _ready() -> void:
@@ -56,9 +54,18 @@ func load_progress() -> void:
 	var stored_upgrades: Dictionary = config.get_value("progress", "upgrades", {})
 	for key in upgrades:
 		upgrades[key] = clampi(int(stored_upgrades.get(key, 0)), 0, UPGRADE_LIMITS[key])
+	unlocked_skills.clear()
+	var stored_unlocked_skills: Array = config.get_value("progress", "unlocked_skills", [])
+	for skill_id in stored_unlocked_skills:
+		if skill_id is String and TACTICAL_SKILL_IDS.has(skill_id) and not unlocked_skills.has(skill_id):
+			unlocked_skills.append(skill_id)
 	var stored_tactical_skills: Dictionary = config.get_value("progress", "tactical_skills", {})
-	for key in tactical_skills:
-		tactical_skills[key] = bool(stored_tactical_skills.get(key, false))
+	for skill_id in TACTICAL_SKILL_IDS:
+		if bool(stored_tactical_skills.get(skill_id, false)) and not unlocked_skills.has(skill_id):
+			unlocked_skills.append(skill_id)
+	equipped_skill = str(config.get_value("progress", "equipped_skill", ""))
+	if not unlocked_skills.has(equipped_skill):
+		equipped_skill = ""
 
 
 func save_progress() -> Error:
@@ -74,7 +81,8 @@ func save_progress() -> Error:
 	config.set_value("progress", "total_score", total_score)
 	config.set_value("progress", "resonance_tokens", resonance_tokens)
 	config.set_value("progress", "upgrades", upgrades)
-	config.set_value("progress", "tactical_skills", tactical_skills)
+	config.set_value("progress", "unlocked_skills", unlocked_skills)
+	config.set_value("progress", "equipped_skill", equipped_skill)
 	config.set_value("achievements", "unlocked", achievements)
 	var error := config.save(SAVE_PATH)
 	if error != OK:
@@ -83,14 +91,33 @@ func save_progress() -> Error:
 
 
 func unlock_tactical_skill(skill_id: String) -> bool:
-	if not tactical_skills.has(skill_id):
+	if not TACTICAL_SKILL_IDS.has(skill_id):
 		push_error("Unknown tactical skill: %s" % skill_id)
 		return false
-	var was_unlocked: bool = bool(tactical_skills[skill_id])
-	tactical_skills[skill_id] = true
+	if unlocked_skills.has(skill_id):
+		return true
+	unlocked_skills.append(skill_id)
 	var save_error: Error = save_progress()
 	if save_error != OK:
-		tactical_skills[skill_id] = was_unlocked
+		unlocked_skills.erase(skill_id)
+		return false
+	return true
+
+
+func select_tactical_skill(skill_id: String) -> bool:
+	if not TACTICAL_SKILL_IDS.has(skill_id):
+		push_error("Unknown tactical skill: %s" % skill_id)
+		return false
+	var was_unlocked: bool = unlocked_skills.has(skill_id)
+	var previous_equipped_skill: String = equipped_skill
+	if not was_unlocked:
+		unlocked_skills.append(skill_id)
+	equipped_skill = skill_id
+	var save_error: Error = save_progress()
+	if save_error != OK:
+		if not was_unlocked:
+			unlocked_skills.erase(skill_id)
+		equipped_skill = previous_equipped_skill
 		return false
 	return true
 

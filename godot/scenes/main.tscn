@@ -2,12 +2,6 @@
 
 [ext_resource type="Script" uid="uid://ds22l1amh5h7o" path="res://scripts/main.gd" id="1_main"]
 
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_o5qli"]
-bg_color = Color(0.13333334, 0.13333334, 0.13333334, 1)
-
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_nbh0i"]
-bg_color = Color(1, 0, 0, 1)
-
 [node name="EchoesOfTheVoid" type="Node2D" unique_id=1506769508]
 process_mode = 3
 script = ExtResource("1_main")
@@ -20,57 +14,9 @@ anchors_preset = 0
 offset_right = 40.0
 offset_bottom = 40.0
 
-[node name="HealthBar" type="ProgressBar" parent="CanvasLayer/Control" unique_id=1029194178]
-layout_mode = 0
-offset_right = 162.0
-offset_bottom = 27.0
-theme_override_styles/background = SubResource("StyleBoxFlat_o5qli")
-theme_override_styles/fill = SubResource("StyleBoxFlat_nbh0i")
-value = 100.0
-show_percentage = false
-
 [node name="StateLabel" type="Label" parent="CanvasLayer/Control" unique_id=463004552]
 layout_mode = 0
 offset_top = 34.0
 offset_right = 202.0
 offset_bottom = 84.0
 text = "状态:暗影中"
-
-[node name="SkillSelectPanel" type="Control" parent="CanvasLayer" unique_id=1252426885]
-process_mode = 3
-custom_minimum_size = Vector2(400, 300)
-layout_mode = 3
-anchors_preset = 8
-anchor_left = 0.5
-anchor_top = 0.5
-anchor_right = 0.5
-anchor_bottom = 0.5
-offset_left = -200.0
-offset_top = -150.0
-offset_right = 200.0
-offset_bottom = 150.0
-grow_horizontal = 2
-grow_vertical = 2
-
-[node name="ColorRect" type="ColorRect" parent="CanvasLayer/SkillSelectPanel" unique_id=1048759550]
-layout_mode = 0
-offset_right = 40.0
-offset_bottom = 40.0
-mouse_filter = 2
-
-[node name="VBoxContainer" type="VBoxContainer" parent="CanvasLayer/SkillSelectPanel" unique_id=1282769223]
-layout_mode = 0
-offset_right = 300.0
-offset_bottom = 300.0
-
-[node name="SkillBtn1" type="Button" parent="CanvasLayer/SkillSelectPanel/VBoxContainer" unique_id=343248589]
-layout_mode = 2
-text = "量子爆震"
-
-[node name="SkillBtn2" type="Button" parent="CanvasLayer/SkillSelectPanel/VBoxContainer" unique_id=72041278]
-layout_mode = 2
-text = "回溯诱饵"
-
-[node name="SkillBtn3" type="Button" parent="CanvasLayer/SkillSelectPanel/VBoxContainer" unique_id=1762128582]
-layout_mode = 2
-text = "虚空步"

@@ -26,8 +26,6 @@ const REWIND_DURATION := 3.0
 const REWIND_COOLDOWN_DURATION := 15.0
 const REWIND_VOID_STUN_DURATION := 1.0
 const REWIND_DECOY_DURATION := 2.5
-const VOID_STEP_CHARGE_DURATION := 3.0
-const VOID_STEP_BOOST_DURATION := 3.0
 const MAX_SOUND_RESPONDERS := 2
 const ENEMY_ATTACK_WINDUP := 0.72
 const EnemyLogic = preload("res://scripts/enemy.gd")
@@ -53,9 +51,6 @@ var quantum_lifetime := 0.0
 var quantum_cooldown := 0.0
 var sonar_cooldown := 0.0
 var rewind_cooldown := 0.0
-var void_step_stationary_time := 0.0
-var void_step_ready := false
-var void_step_active_time := 0.0
 var history_clock := 0.0
 var footsteps_clock := 0.0
 var elapsed := 0.0
@@ -66,6 +61,7 @@ var run_kills := 0
 var split_used := false
 var current_stage := 1
 var current_loop := 0
+var equipped_skill := ""
 var difficulty_scale := 1.0
 var stage_result: Dictionary = {}
 var shop_return_screen := "menu"
@@ -80,13 +76,14 @@ var shake_strength := 0.0
 var overlay: ColorRect
 var panel: PanelContainer
 var health_label: Label
-@onready var health_bar: ProgressBar = $CanvasLayer/Control/HealthBar
-@onready var state_label: Label = $CanvasLayer/Control/StateLabel
-@onready var skill_ui_layer: CanvasLayer = $CanvasLayer
-@onready var skill_select_panel: Control = $CanvasLayer/SkillSelectPanel
-@onready var skill_button_1: Button = $CanvasLayer/SkillSelectPanel/VBoxContainer/SkillBtn1
-@onready var skill_button_2: Button = $CanvasLayer/SkillSelectPanel/VBoxContainer/SkillBtn2
-@onready var skill_button_3: Button = $CanvasLayer/SkillSelectPanel/VBoxContainer/SkillBtn3
+var skill_ui_layer: CanvasLayer
+var skill_select_panel: Control
+var game_over_panel: Control
+var skill_button_1: Button
+var skill_button_2: Button
+var skill_button_3: Button
+var health_bar: ProgressBar
+var state_label: Label
 var objective_label: Label
 var alert_label: Label
 var status_label: Label
@@ -102,6 +99,8 @@ var skill_select_overlay_was_visible := false
 
 func _ready() -> void:
 	get_tree().paused = false
+	if not GameState.equipped_skill.is_empty():
+		equipped_skill = GameState.equipped_skill
 	enemy_logic = EnemyLogic.new()
 	enemy_logic.call("setup", self)
 	player_logic = PlayerLogic.new()
@@ -110,20 +109,10 @@ func _ready() -> void:
 	ui_logic.call("setup", self)
 	_setup_input()
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	skill_ui_layer.process_mode = Node.PROCESS_MODE_ALWAYS
-	skill_select_panel.visible = false
-	skill_button_1.text = "量子爆震"
-	skill_button_2.text = "回溯诱饵"
-	skill_button_3.text = "虚空步"
-	_prepare_skill_select_tree(skill_select_panel)
-	skill_button_1.mouse_filter = Control.MOUSE_FILTER_STOP
-	skill_button_2.mouse_filter = Control.MOUSE_FILTER_STOP
-	skill_button_3.mouse_filter = Control.MOUSE_FILTER_STOP
-	_connect_skill_button(skill_button_1, _on_skill_button_1_pressed)
-	_connect_skill_button(skill_button_2, _on_skill_button_2_pressed)
-	_connect_skill_button(skill_button_3, _on_skill_button_3_pressed)
 	_new_mission()
 	_build_ui()
+	_build_skill_select_panel()
+	_build_game_over_panel()
 	_show_menu()
 	_update_player_status_ui()
 	if GameState.launch_selected_stage:
@@ -166,6 +155,8 @@ func _physics_process(raw_delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if game_over_panel != null and game_over_panel.visible:
+		return
 	if event.is_action_pressed("skill_select_test") and not event.is_echo():
 		if skill_select_panel.visible:
 			_close_skill_select_panel()
@@ -311,6 +302,10 @@ func _new_mission() -> void:
 		"stun": 0.0,
 		"invulnerable": 0.0,
 		"shoot_cooldown": 0.0,
+		"equipped_skill": equipped_skill,
+		"void_step_stationary_time": 0.0,
+		"void_step_ready": false,
+		"void_step_active_time": 0.0,
 	}
 	enemies.clear()
 	enemies.append_array([
@@ -352,9 +347,6 @@ func _new_mission() -> void:
 	quantum_cooldown = 0.0
 	sonar_cooldown = 0.0
 	rewind_cooldown = 0.0
-	void_step_stationary_time = 0.0
-	void_step_ready = false
-	void_step_active_time = 0.0
 	history_clock = 0.0
 	footsteps_clock = 0.0
 	elapsed = 0.0
@@ -404,10 +396,11 @@ func _make_enemy(enemy_id: int, position: Vector2, patrol: Array) -> Dictionary:
 func _update_player(delta: float) -> void:
 	var movement := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	var aim := _aim_position()
+	var can_act: bool = player["stun"] <= 0.0
+	player_logic.call("update_void_step", delta, movement if can_act else Vector2.ZERO, can_act)
 	if player["stun"] <= 0.0:
-		_update_void_step(delta, movement)
 		var speed: float = 225.0
-		if void_step_active_time > 0.0:
+		if player["void_step_active_time"] > 0.0:
 			speed *= 1.2
 		_move_actor(player, movement * speed * delta)
 		if movement.length_squared() > 0.001:
@@ -420,28 +413,6 @@ func _update_player(delta: float) -> void:
 		player["angle"] = (aim - player["pos"]).angle()
 		if Input.is_action_pressed("shoot"):
 			_fire_player(aim)
-
-
-func _update_void_step(delta: float, movement: Vector2) -> void:
-	if not bool(GameState.tactical_skills.get("void_step", false)):
-		void_step_stationary_time = 0.0
-		void_step_ready = false
-		void_step_active_time = 0.0
-		return
-	if void_step_active_time > 0.0:
-		void_step_active_time = maxf(0.0, void_step_active_time - delta)
-		return
-	var shooting: bool = Input.is_action_pressed("shoot")
-	if movement.length_squared() <= 0.001 and not shooting:
-		void_step_stationary_time += delta
-		if void_step_stationary_time >= VOID_STEP_CHARGE_DURATION:
-			void_step_ready = true
-	elif void_step_ready and not shooting:
-		void_step_active_time = VOID_STEP_BOOST_DURATION
-		void_step_ready = false
-		void_step_stationary_time = 0.0
-	else:
-		void_step_stationary_time = 0.0
 
 
 func _aim_position() -> Vector2:
@@ -462,6 +433,7 @@ func _aim_position() -> Vector2:
 func _fire_player(aim: Vector2) -> void:
 	if quantum_active or player["shoot_cooldown"] > 0.0:
 		return
+	player_logic.call("activate_void_step")
 	var angle: float = player["pos"].angle_to_point(aim)
 	player["angle"] = angle
 	player["shoot_cooldown"] = 0.24
@@ -532,7 +504,7 @@ func _collapse_quantum_decoy(apply_cooldown := true) -> void:
 		enemy["search_index"] = -1
 		enemy["timer"] = 2.0
 		enemy["attack_target_is_decoy"] = false
-	if bool(GameState.tactical_skills.get("quantum_blast", false)):
+	if _has_tactical_skill("quantum_blast"):
 		_apply_quantum_blast(collapse_position)
 	queue_redraw()
 
@@ -545,8 +517,14 @@ func _apply_quantum_blast(center: Vector2) -> void:
 		affected_enemy = true
 		enemy["stun"] = maxf(enemy["stun"], QUANTUM_BLAST_STUN_DURATION)
 		enemy["state"] = "patrol"
+		enemy["target"] = enemy["pos"]
+		enemy["timer"] = 0.0
 		enemy["suspicion"] = 0.0
 		enemy["decoy_focus"] = false
+		enemy["decoy_grace"] = 0.0
+		enemy["decoy_investigation_timer"] = -1.0
+		enemy["decoy_ignored"] = false
+		enemy["heard_noise_id"] = -1
 		enemy["sound_response"] = false
 		enemy["attack_timer"] = 0.0
 		enemy["attack_target_is_decoy"] = false
@@ -627,6 +605,14 @@ func _update_rewind(_delta: float) -> bool:
 		return false
 
 	var abandoned_position: Vector2 = player["pos"]
+	if _has_tactical_skill("rewind_decoy"):
+		quantum_active = true
+		quantum_static = true
+		quantum_anchor = abandoned_position
+		quantum_lifetime = REWIND_DECOY_DURATION
+		for enemy in enemies:
+			enemy["decoy_ignored"] = false
+			enemy["decoy_investigation_timer"] = -1.0
 	rewind_frames.clear()
 	for _frame_index in range(rewind_frame_count):
 		rewind_frames.append(history.pop_back())
@@ -662,14 +648,6 @@ func _update_rewind(_delta: float) -> bool:
 		enemy["sound_response"] = false
 		enemy["attack_timer"] = 0.0
 		enemy["attack_target_is_decoy"] = false
-	if bool(GameState.tactical_skills.get("rewind_decoy", false)):
-		quantum_active = true
-		quantum_static = true
-		quantum_anchor = abandoned_position
-		quantum_lifetime = REWIND_DECOY_DURATION
-		for enemy in enemies:
-			enemy["decoy_ignored"] = false
-			enemy["decoy_investigation_timer"] = -1.0
 	rewind_frames.clear()
 	_set_message("时间回溯 3 秒：恢复受损信号，敌人警戒已清除。")
 	AudioManager.play("rewind")
@@ -759,9 +737,9 @@ func _update_enemies(delta: float) -> void:
 			continue
 
 		var alert_boost: float = 1.0 + alert_level * 0.12
-		var void_step_vision_scale: float = 0.8 if void_step_active_time > 0.0 else 1.0
+		var void_step_vision_scale: float = 0.8 if player["void_step_active_time"] > 0.0 else 1.0
 		var vision_range: float = 315.0 * difficulty_scale * alert_boost * void_step_vision_scale
-		var view_angle: float = minf(1.22, 0.86 * difficulty_scale * alert_boost) * void_step_vision_scale
+		var view_angle: float = minf(1.22, 0.86 * difficulty_scale * alert_boost)
 		var player_visible: bool = _can_see(enemy, player["pos"], vision_range, view_angle)
 		var decoy_visible: bool = quantum_active and not enemy["decoy_ignored"] and _can_see(enemy, quantum_anchor, vision_range, view_angle)
 		if decoy_visible:
@@ -1048,7 +1026,10 @@ func _finish_run(victory: bool) -> void:
 	else:
 		stage_result = GameState.record_failure(run_kills, _collected_count(), run_echo_hits)
 	AudioManager.play("win" if victory else "lose")
-	_show_ending()
+	if victory:
+		_show_ending()
+	else:
+		_show_game_over_panel()
 
 
 func _move_actor(actor: Dictionary, motion: Vector2) -> void:
@@ -1124,11 +1105,14 @@ func _set_message(text: String) -> void:
 
 
 func _build_ui() -> void:
-	var layer := CanvasLayer.new()
-	add_child(layer)
+	skill_ui_layer = CanvasLayer.new()
+	skill_ui_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(skill_ui_layer)
 	var root := Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	layer.add_child(root)
+	root.process_mode = Node.PROCESS_MODE_ALWAYS
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	skill_ui_layer.add_child(root)
 
 	var top := HBoxContainer.new()
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
@@ -1141,6 +1125,19 @@ func _build_ui() -> void:
 	objective_label = _new_label("ECHOES  0 / 3", 13, Color(0.9, 0.94, 0.98))
 	alert_label = _new_label("未被发现", 13, CYAN)
 	top.add_child(health_label)
+	health_bar = ProgressBar.new()
+	health_bar.custom_minimum_size = Vector2(100, 14)
+	health_bar.show_percentage = false
+	health_bar.max_value = 100.0
+	var health_background := StyleBoxFlat.new()
+	health_background.bg_color = Color(0.1, 0.1, 0.1)
+	health_bar.add_theme_stylebox_override("background", health_background)
+	var health_fill := StyleBoxFlat.new()
+	health_fill.bg_color = Color(1.0, 0.0, 0.0)
+	health_bar.add_theme_stylebox_override("fill", health_fill)
+	top.add_child(health_bar)
+	state_label = _new_label("状态：潜行中", 11, Color(0.65, 0.68, 0.72))
+	top.add_child(state_label)
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top.add_child(spacer)
@@ -1414,8 +1411,10 @@ func _start_mission() -> void:
 	_new_mission()
 	active = true
 	paused = false
+	get_tree().paused = false
 	overlay.visible = false
 	_overlay_open = false
+	game_over_panel.visible = false
 	_update_player_status_ui()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	AudioManager.play("quantum")
@@ -1431,31 +1430,102 @@ func _resume_mission() -> void:
 func _open_skill_select_panel() -> void:
 	if paused or skill_select_panel.visible:
 		return
+	_refresh_skill_select_button_labels()
 	paused = true
+	get_tree().paused = true
 	skill_select_overlay_was_visible = overlay.visible
 	if skill_select_overlay_was_visible:
 		overlay.visible = false
-	_prepare_skill_select_tree(skill_select_panel)
 	skill_select_panel.visible = true
 
 
-func _prepare_skill_select_tree(node: Node) -> void:
+func _build_skill_select_panel() -> void:
+	skill_select_panel = Control.new()
+	skill_select_panel.name = "SkillSelectPanel"
+	skill_select_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	skill_ui_layer.add_child(skill_select_panel)
+
+	var background := ColorRect.new()
+	background.color = Color(0.02, 0.035, 0.055, 0.88)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	skill_select_panel.add_child(background)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	skill_select_panel.add_child(center)
+	var layout := VBoxContainer.new()
+	layout.name = "VBoxContainer"
+	layout.custom_minimum_size = Vector2(380, 0)
+	layout.add_theme_constant_override("separation", 14)
+	center.add_child(layout)
+
+	var heading := _new_label("选择战术技能", 26, Color(0.91, 0.96, 0.98))
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	layout.add_child(heading)
+	skill_button_1 = _new_modal_button("量子爆震")
+	skill_button_1.pressed.connect(_on_skill_button_1_pressed)
+	layout.add_child(skill_button_1)
+	skill_button_2 = _new_modal_button("回溯诱饵")
+	skill_button_2.pressed.connect(_on_skill_button_2_pressed)
+	layout.add_child(skill_button_2)
+	skill_button_3 = _new_modal_button("虚空步")
+	skill_button_3.pressed.connect(_on_skill_button_3_pressed)
+	layout.add_child(skill_button_3)
+	_set_modal_ui_tree(skill_select_panel)
+	skill_select_panel.visible = false
+
+
+func _build_game_over_panel() -> void:
+	game_over_panel = Control.new()
+	game_over_panel.name = "GameOverPanel"
+	game_over_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	skill_ui_layer.add_child(game_over_panel)
+
+	var background := ColorRect.new()
+	background.color = Color(0.02, 0.035, 0.055, 0.9)
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	game_over_panel.add_child(background)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	game_over_panel.add_child(center)
+	var layout := VBoxContainer.new()
+	layout.custom_minimum_size = Vector2(380, 0)
+	layout.add_theme_constant_override("separation", 14)
+	center.add_child(layout)
+	var heading := _new_label("信号中断", 28, Color(0.96, 0.43, 0.53))
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	layout.add_child(heading)
+	var description := _new_label("本次行动已结束。", 14, Color(0.78, 0.83, 0.9))
+	description.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	layout.add_child(description)
+	var restart_button := _new_modal_button("重新开始")
+	restart_button.pressed.connect(_restart_current_scene)
+	layout.add_child(restart_button)
+	var stage_select_button := _new_modal_button("返回主菜单")
+	stage_select_button.pressed.connect(_return_to_stage_select)
+	layout.add_child(stage_select_button)
+	_set_modal_ui_tree(game_over_panel)
+	game_over_panel.visible = false
+
+
+func _new_modal_button(text: String) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.custom_minimum_size = Vector2(0, 46)
+	return button
+
+
+func _set_modal_ui_tree(node: Node) -> void:
 	node.process_mode = Node.PROCESS_MODE_ALWAYS
 	var control_node: Control = node as Control
 	if control_node != null:
-		if control_node == skill_button_1 or control_node == skill_button_2 or control_node == skill_button_3:
+		if control_node is Button:
 			control_node.mouse_filter = Control.MOUSE_FILTER_STOP
 		else:
 			control_node.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	for child in node.get_children():
-		_prepare_skill_select_tree(child)
-
-
-func _connect_skill_button(button: Button, callback: Callable) -> void:
-	for connection in button.pressed.get_connections():
-		var connected_callback: Callable = connection["callable"]
-		button.pressed.disconnect(connected_callback)
-	button.pressed.connect(callback)
+		_set_modal_ui_tree(child)
 
 
 func _close_skill_select_panel() -> void:
@@ -1467,6 +1537,32 @@ func _close_skill_select_panel() -> void:
 	get_tree().paused = false
 
 
+func _show_game_over_panel() -> void:
+	paused = true
+	get_tree().paused = true
+	overlay.visible = false
+	_overlay_open = false
+	game_over_panel.visible = true
+
+
+func _restart_current_scene() -> void:
+	paused = false
+	get_tree().paused = false
+	GameState.launch_selected_stage = true
+	var error := get_tree().reload_current_scene()
+	if error != OK:
+		GameState.launch_selected_stage = false
+		push_error("Could not restart the current scene (%s)." % error_string(error))
+
+
+func _return_to_stage_select() -> void:
+	paused = false
+	get_tree().paused = false
+	var error := get_tree().change_scene_to_file("res://scenes/stage_select.tscn")
+	if error != OK:
+		push_error("Could not open the stage selection screen (%s)." % error_string(error))
+
+
 func _select_tactical_skill(skill_id: String) -> void:
 	if not skill_select_panel.visible:
 		return
@@ -1475,13 +1571,29 @@ func _select_tactical_skill(skill_id: String) -> void:
 		"rewind_decoy": "回溯诱饵",
 		"void_step": "虚空步",
 	}
-	if GameState.unlock_tactical_skill(skill_id):
-		_set_message("战术技能已永久解锁：%s。" % skill_names[skill_id])
+	if GameState.select_tactical_skill(skill_id):
+		equipped_skill = skill_id
+		player["equipped_skill"] = equipped_skill
+		_set_message("战术技能已解锁并装备：%s。" % skill_names[skill_id])
 	else:
-		_set_message("技能保存失败；本次选择未能永久解锁。")
+		_set_message("技能保存失败；解锁与装备状态未更改。")
 	_close_skill_select_panel()
 	if active:
 		_update_hud()
+
+
+func _refresh_skill_select_button_labels() -> void:
+	skill_button_1.text = _skill_select_button_text("量子爆震", "quantum_blast")
+	skill_button_2.text = _skill_select_button_text("回溯诱饵", "rewind_decoy")
+	skill_button_3.text = _skill_select_button_text("虚空步", "void_step")
+
+
+func _skill_select_button_text(skill_name: String, skill_id: String) -> String:
+	return "%s (已装备)" % skill_name if GameState.equipped_skill == skill_id else skill_name
+
+
+func _has_tactical_skill(skill_id: String) -> bool:
+	return player.get("equipped_skill", "") == skill_id
 
 
 func _on_skill_button_1_pressed() -> void:
@@ -1538,7 +1650,7 @@ func _update_hud() -> void:
 
 
 func _update_player_status_ui() -> void:
-	health_bar.max_value = float(player["max_hp"])
+	health_bar.max_value = 100.0
 	health_bar.value = float(player["hp"])
 	if quantum_active:
 		state_label.text = "状态：量子态"
