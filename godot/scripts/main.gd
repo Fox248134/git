@@ -1106,6 +1106,7 @@ func _set_message(text: String) -> void:
 
 func _build_ui() -> void:
 	skill_ui_layer = CanvasLayer.new()
+	skill_ui_layer.layer = 2
 	skill_ui_layer.process_mode = Node.PROCESS_MODE_ALWAYS
 	add_child(skill_ui_layer)
 	var root := Control.new()
@@ -1651,7 +1652,7 @@ func _update_hud() -> void:
 
 func _update_player_status_ui() -> void:
 	health_bar.max_value = 100.0
-	health_bar.value = float(player["hp"])
+	health_bar.value = 100.0 * float(player["hp"]) / float(maxi(1, int(player["max_hp"])))
 	if quantum_active:
 		state_label.text = "状态：量子态"
 		state_label.add_theme_color_override("font_color", Color(0.35, 0.72, 1.0))
