@@ -1201,27 +1201,18 @@ func _new_label(text: String, size: int, color: Color) -> Label:
 func _show_menu() -> void:
 	shop_return_screen = "menu"
 	var loop_text: String = " · 虚空轮回 %d" % current_loop if current_loop > 0 else ""
-	_show_panel("ECHOES OF THE VOID", "第 %02d 区%s\\n总分 %d · 共鸣币 %d · 最佳 %.1f 秒" % [
+	_show_panel("ECHOES OF THE VOID", "第 %02d 区%s\n总分 %d · 共鸣币 %d · 最佳 %.1f 秒" % [
 		current_stage,
 		loop_text,
 		GameState.total_score,
 		GameState.resonance_tokens,
 		GameState.best_time_seconds,
 	])
-	panel.custom_minimum_size = Vector2(520, 470)
-	var stage_names: Array[String] = ["第一关", "第二关", "第三关"]
-	for stage in range(1, GameState.MAX_STAGE + 1):
-		var unlocked: bool = stage <= GameState.unlocked_stage
-		var stage_button := Button.new()
-		stage_button.text = stage_names[stage - 1] + ("" if unlocked else " · 锁定")
-		stage_button.custom_minimum_size = Vector2(0, 38)
-		stage_button.disabled = not unlocked
-		stage_button.pressed.connect(_select_stage.bind(stage))
-		panel.get_child(0).add_child(stage_button)
-	_add_panel_button("进入选关", _open_stage_select)
-	_add_panel_button("共鸣工坊", _show_shop)
-	_add_panel_button("设置", _show_settings)
-	_add_panel_button("退出游戏", _quit_game)
+	panel.custom_minimum_size = Vector2(520, 440)
+	_add_panel_button("开始游戏 / 进入选关", _open_stage_select, 46)
+	_add_panel_button("共鸣工坊", _show_shop, 46)
+	_add_panel_button("设置", _show_settings, 46)
+	_add_panel_button("退出游戏", _quit_game, 46)
 	_add_small_note("WASD / 左摇杆移动 · 鼠标 / 右摇杆瞄准 · 按住左键射击")
 
 
@@ -1235,9 +1226,31 @@ func _select_stage(stage: int) -> void:
 
 
 func _open_stage_select() -> void:
-	var error := get_tree().change_scene_to_file("res://scenes/stage_select.tscn")
-	if error != OK:
-		push_error("Could not open the stage selection screen (%s)." % error_string(error))
+	_show_panel("选择关卡", "选择已解锁的区域开始行动。")
+	panel.custom_minimum_size = Vector2(600, 400)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 210)
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.get_child(0).add_child(scroll)
+	var stage_list := VBoxContainer.new()
+	stage_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stage_list.add_theme_constant_override("separation", 6)
+	scroll.add_child(stage_list)
+
+	var stage_names: Array[String] = ["第一关", "第二关", "第三关"]
+	for stage in range(1, GameState.MAX_STAGE + 1):
+		var unlocked: bool = stage <= GameState.unlocked_stage
+		var stage_name: String = stage_names[stage - 1] if stage <= stage_names.size() else "第 %02d 关" % stage
+		var stage_button := Button.new()
+		stage_button.text = stage_name + ("" if unlocked else " · 锁定")
+		stage_button.custom_minimum_size = Vector2(0, 38)
+		stage_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		stage_button.disabled = not unlocked
+		stage_button.pressed.connect(_select_stage.bind(stage))
+		stage_list.add_child(stage_button)
+	_add_panel_button("返回主菜单", _show_menu)
 
 
 func _show_pause() -> void:
@@ -1404,10 +1417,10 @@ func _show_panel(title: String, description: String) -> void:
 	_overlay_open = true
 
 
-func _add_panel_button(text: String, action: Callable) -> void:
+func _add_panel_button(text: String, action: Callable, button_height: float = 38.0) -> void:
 	var button := Button.new()
 	button.text = text
-	button.custom_minimum_size = Vector2(0, 38)
+	button.custom_minimum_size = Vector2(0, button_height)
 	button.add_theme_font_size_override("font_size", 14)
 	button.pressed.connect(action)
 	panel.get_child(0).add_child(button)
