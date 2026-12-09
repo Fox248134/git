@@ -27,7 +27,8 @@ const REWIND_COOLDOWN_DURATION := 15.0
 const REWIND_VOID_STUN_DURATION := 1.0
 const REWIND_DECOY_DURATION := 2.5
 const MAX_SOUND_RESPONDERS := 2
-const ENEMY_ATTACK_WINDUP := 0.32
+const ENEMY_ATTACK_WINDUP := 0.65
+const ENEMY_ATTACK_RECOVERY := 1.0
 const ENEMY_ATTACK_LUNGE_DISTANCE := 128.0
 const ENEMY_ATTACK_HIT_RADIUS := 42.0
 const EnemyLogic = preload("res://scripts/enemy.gd")
@@ -57,6 +58,7 @@ var history_clock := 0.0
 var footsteps_clock := 0.0
 var elapsed := 0.0
 var alert_level := 0.0
+var enemy_attack_owner_id := -1
 var noise_sequence := 0
 var run_echo_hits := 0
 var run_kills := 0
@@ -349,6 +351,7 @@ func _new_mission() -> void:
 	quantum_cooldown = 0.0
 	sonar_cooldown = 0.0
 	rewind_cooldown = 0.0
+	enemy_attack_owner_id = -1
 	history_clock = 0.0
 	footsteps_clock = 0.0
 	elapsed = 0.0
@@ -732,6 +735,8 @@ func _update_enemies(delta: float) -> void:
 		enemy["stun"] = maxf(0.0, enemy["stun"] - delta)
 		enemy["decoy_grace"] = maxf(0.0, enemy["decoy_grace"] - delta)
 		enemy["attack_cooldown"] = maxf(0.0, enemy["attack_cooldown"] - delta)
+		if enemy["id"] == enemy_attack_owner_id and enemy["state"] != "windup" and enemy["stun"] <= 0.0:
+			enemy_attack_owner_id = -1
 		if enemy["stun"] > 0.0:
 			continue
 		if enemy["state"] == "windup":
@@ -860,17 +865,44 @@ func _update_enemy_state(enemy: Dictionary, delta: float, player_visible: bool) 
 	if enemy["state"] == "patrol":
 		var patrol_path: Array = enemy["patrol"]
 		target = patrol_path[enemy["patrol_index"]]
-	if enemy["pos"].distance_to(target) > 4.0:
+	var attack_target: Vector2 = quantum_anchor if enemy["decoy_focus"] and quantum_active else player["pos"]
+	var waiting_for_attack_turn: bool = (
+		enemy["state"] == "hunt"
+		and enemy_attack_owner_id != -1
+		and enemy_attack_owner_id != enemy["id"]
+		and enemy["pos"].distance_to(attack_target) <= 78.0
+	)
+	if enemy["pos"].distance_to(target) > 4.0 and not waiting_for_attack_turn:
 		enemy["angle"] = enemy["pos"].angle_to_point(target)
 		_move_actor(enemy, Vector2.RIGHT.rotated(enemy["angle"]) * speed * delta)
 
-	var attack_target: Vector2 = quantum_anchor if enemy["decoy_focus"] and quantum_active else player["pos"]
-	if enemy["state"] == "hunt" and enemy["attack_cooldown"] <= 0.0 and enemy["pos"].distance_to(attack_target) < 78.0:
+	if (
+		enemy_attack_owner_id == -1
+		and enemy["state"] == "hunt"
+		and enemy["attack_cooldown"] <= 0.0
+		and enemy["id"] == _nearest_attack_candidate_id()
+		and enemy["pos"].distance_to(attack_target) < 78.0
+	):
 		enemy["state"] = "windup"
 		enemy["attack_timer"] = ENEMY_ATTACK_WINDUP
 		enemy["attack_target"] = attack_target
 		enemy["attack_target_is_decoy"] = enemy["decoy_focus"] and quantum_active
 		enemy["angle"] = enemy["pos"].angle_to_point(attack_target)
+		enemy_attack_owner_id = enemy["id"]
+
+
+func _nearest_attack_candidate_id() -> int:
+	var nearest_enemy_id := -1
+	var nearest_distance := INF
+	for candidate in enemies:
+		if candidate["hp"] <= 0 or candidate["stun"] > 0.0 or candidate["state"] != "hunt" or candidate["attack_cooldown"] > 0.0:
+			continue
+		var target: Vector2 = quantum_anchor if candidate["decoy_focus"] and quantum_active else player["pos"]
+		var distance: float = candidate["pos"].distance_to(target)
+		if distance < 78.0 and distance < nearest_distance:
+			nearest_distance = distance
+			nearest_enemy_id = candidate["id"]
+	return nearest_enemy_id
 
 
 func _sound_response_count() -> int:
@@ -907,6 +939,7 @@ func _update_enemy_attack(enemy: Dictionary, delta: float) -> void:
 			_move_actor(enemy, decoy_offset.normalized() * minf(decoy_offset.length(), ENEMY_ATTACK_LUNGE_DISTANCE))
 		var decoy_hit: bool = quantum_active and quantum_anchor.distance_to(attack_target) <= 35.0 and enemy["pos"].distance_to(attack_target) <= 92.0
 		enemy["attack_cooldown"] = 1.65
+		enemy["stun"] = maxf(enemy["stun"], ENEMY_ATTACK_RECOVERY)
 		if decoy_hit:
 			_collapse_quantum_decoy()
 			_set_message("量子诱饵吸引了攻击并消散；本体未受伤。")
@@ -929,11 +962,12 @@ func _update_enemy_attack(enemy: Dictionary, delta: float) -> void:
 	enemy["search_index"] = -1
 	enemy["state"] = "search"
 	_advance_search_target(enemy)
+	enemy["stun"] = maxf(enemy["stun"], ENEMY_ATTACK_RECOVERY)
 	if not hit or player["invulnerable"] > 0.0:
 		_set_message("蓄力攻击落空，趁机拉开距离。")
 		return
 	player["hp"] -= 1
-	player["invulnerable"] = 1.15
+	player["invulnerable"] = 1.2
 	player["stun"] = 0.18
 	shake_time = 0.24
 	shake_strength = 5.0
@@ -997,6 +1031,8 @@ func _damage_enemy(enemy: Dictionary, amount: int, source: String) -> void:
 	enemy["flash"] = 0.16
 	if enemy["hp"] <= 0:
 		enemy["state"] = "down"
+		if enemy["id"] == enemy_attack_owner_id:
+			enemy_attack_owner_id = -1
 		run_kills += 1
 		if source == "echo":
 			_set_message("回响击中了目标。")
