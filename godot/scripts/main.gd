@@ -1418,7 +1418,7 @@ func _return_from_shop() -> void:
 
 func _show_panel(title: String, description: String) -> void:
 	for child in overlay.get_children():
-		child.free()
+		child.queue_free()
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
