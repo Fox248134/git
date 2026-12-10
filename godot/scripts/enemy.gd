@@ -162,7 +162,7 @@ func update(delta: float) -> void:
 
 		if enemy["state"] != "hunt":
 			var sound: Dictionary = _nearest_sound(enemy["pos"])
-			if not sound.is_empty() and sound["id"] != enemy["heard_noise_id"]:
+			if not sound.is_empty() and sound["id"] != enemy["heard_noise_id"]and enemy["pos"].distance_to(sound["pos"]) < 400.0:
 				enemy["heard_noise_id"] = sound["id"]
 				enemy["state"] = "investigate"
 				enemy["target"] = sound["pos"]
